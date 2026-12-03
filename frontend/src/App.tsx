@@ -1,7 +1,18 @@
-import { BrowserRouter, Routes, Route } from 'react-router-dom';
-import { ThemeProvider, createTheme } from '@mui/material';
-import CssBaseline from '@mui/material/CssBaseline';
-import AppShell from './components/layout/AppShell';
+/**
+ * Main App Component
+ * 
+ * Wires together:
+ - ProjectContextProvider for global project state
+ - AppShell for responsive layout with sidebar
+ - GlobalHeader for header with project selector and status
+ */
+
+import * as React from 'react';
+import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom';
+import { CssBaseline } from '@mui/material';
+import { AppShell } from './components/layout/AppShell';
+import { GlobalHeader } from './components/header/GlobalHeader';
+import { ProjectContextProvider } from './context/ProjectContext';
 import Dashboard from './pages/Dashboard';
 import Projects from './pages/Projects';
 import ReferenceVideos from './pages/ReferenceVideos';
@@ -13,48 +24,26 @@ import MediaGallery from './pages/MediaGallery';
 import GenerationConfiguration from './pages/GenerationConfiguration';
 import ProjectDetail from './pages/ProjectDetail';
 import ComfyUIStatus from './pages/ComfyUIStatus';
-import { ErrorBoundary } from './ErrorBoundary';
 
-const theme = createTheme({
-  palette: {
-    mode: 'light',
-    primary: {
-      main: '#6200ea',
-      light: '#7c4dff',
-      dark: '#3700b3',
-    },
-    secondary: {
-      main: '#00b0ff',
-      light: '#40c4ff',
-      dark: '#0091ea',
-    },
-    background: {
-      default: '#f5f5f5',
-      paper: '#ffffff',
-    },
-    text: {
-      primary: '#212121',
-      secondary: '#757575',
-    },
-  },
-  typography: {
-    fontFamily: 'Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif',
-    h4: {
-      fontWeight: 600,
-    },
-    h6: {
-      fontWeight: 500,
-    },
-  },
-});
+// Import test components
+import './index.css';
 
 function App() {
   return (
-    <ThemeProvider theme={theme}>
-      <CssBaseline />
-      <BrowserRouter>
-        <ErrorBoundary>
-          <AppShell />
+    <BrowserRouter>
+      {/* Project Context Provider for global project state */}
+      <ProjectContextProvider>
+        {/* Application Shell with responsive sidebar */}
+        <AppShell>
+          {/* Global Header with project selector and status indicators */}
+          <GlobalHeader
+            title="Local AI Video Studio"
+            showProjectSelector={true}
+            showComfyUIStatus={true}
+            showGenerationQueue={true}
+          />
+
+          {/* Routes */}
           <Routes>
             <Route path="/" element={<Navigate to="/dashboard" replace />} />
             <Route path="/dashboard" element={<Dashboard />} />
@@ -69,9 +58,9 @@ function App() {
             <Route path="/media-gallery" element={<MediaGallery />} />
             <Route path="/comfyui-status" element={<ComfyUIStatus />} />
           </Routes>
-        </ErrorBoundary>
-      </BrowserRouter>
-    </ThemeProvider>
+        </AppShell>
+      </ProjectContextProvider>
+    </BrowserRouter>
   );
 }
 
