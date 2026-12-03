@@ -217,6 +217,16 @@ export const api = {
     return response.data;
   },
 
+  getSystemStats: async () => {
+    const response = await apiClient.get('/system_stats');
+    return response;
+  },
+
+  getGenerationQueue: async () => {
+    const response = await apiClient.get('/generation/queue');
+    return response;
+  },
+
   triggerComfyUIGeneration: async (data: { projectId: number; sceneId?: number; workflowId: string; prompt?: string; seed?: number; width?: number; height?: number }) => {
     const formData = new FormData();
     formData.append('project_id', data.projectId.toString());
