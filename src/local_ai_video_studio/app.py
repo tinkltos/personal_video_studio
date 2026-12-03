@@ -11,6 +11,7 @@ from fastapi.staticfiles import StaticFiles
 from local_ai_video_studio.api.routes import router, frontend_router
 from local_ai_video_studio.config import get_settings
 from local_ai_video_studio.database import init_db
+from local_ai_video_studio.generation_worker import GenerationWorker
 from local_ai_video_studio.utils import ensure_directories, validate_ffmpeg
 
 
@@ -20,7 +21,7 @@ async def lifespan(app: FastAPI):
     # Startup
     settings = get_settings()
 
-    # Initialize database
+    # Initialize database (additive: CREATE TABLE IF NOT EXISTS only)
     await init_db()
 
     # Ensure directories exist
@@ -33,11 +34,17 @@ async def lifespan(app: FastAPI):
     else:
         print("✅ FFmpeg validation passed")
 
+    # Start the generation worker so submitted jobs actually complete.
+    worker = GenerationWorker()
+    app.state.generation_worker = worker
+    await worker.start()
+
     print(f"🚀 {settings.APP_NAME} starting on {settings.HOST}:{settings.BACKEND_PORT}")
 
     yield
 
     # Shutdown
+    await worker.stop()
     print("Shutting down...")
 
 

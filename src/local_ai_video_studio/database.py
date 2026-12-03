@@ -78,9 +78,31 @@ class Character(Base):
     # Relationships
     project = relationship("Project", back_populates="characters")
     scenes = relationship("Scene", secondary="scene_characters", back_populates="characters")
+    references = relationship("CharacterReference", back_populates="character", cascade="all, delete-orphan", order_by="CharacterReference.position")
 
     def __repr__(self) -> str:
         return f"<Character(id={self.id}, name={self.name!r}, project_id={self.project_id})>"
+
+
+class CharacterReference(Base):
+    """Character reference photograph model"""
+    __tablename__ = "character_references"
+    
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    character_id = Column(Integer, ForeignKey("characters.id", ondelete="CASCADE"), nullable=False, index=True)
+    filename = Column(String(500), nullable=False)
+    file_path = Column(String(500), nullable=False)
+    thumbnail_path = Column(String(500), nullable=True)
+    width = Column(Integer, nullable=True)
+    height = Column(Integer, nullable=True)
+    is_primary = Column(Boolean, default=False)
+    position = Column(Integer, default=0)
+    created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+    
+    character = relationship("Character", back_populates="references")
+    
+    def __repr__(self) -> str:
+        return f"<CharacterReference(id={self.id}, character_id={self.character_id}, filename={self.filename!r})>"
 
 
 class SceneCharacters(Base):

@@ -25,6 +25,12 @@ except ImportError:
     print("Warning: Wan 2.2 workflow builder not available")
 
 
+# Builder function registry for built-in workflows
+_BUILTIN_BUILDERS = {
+    "wan22_ti2v": lambda **params: build_wan22_ti2v_workflow(**params) if WAN22_AVAILABLE else None,
+}
+
+
 @dataclass
 class WorkflowTemplate:
     """Workflow template dataclass"""
@@ -185,20 +191,33 @@ class WorkflowRegistry:
         if not workflow.input_mapping:
             return workflow_copy
 
-        # Apply input mapping to nodes in the prompt
-        prompt_nodes = workflow_copy.get("prompt", {})
-        if not prompt_nodes:
-            return workflow_copy
+        # Handle both flat node maps and template format with "prompt" key
+        # Check if this is a flat node map (node-id-keyed dict)
+        is_flat_map = "prompt" not in workflow_copy and any(
+            isinstance(v, dict) and "class_type" in v 
+            for v in workflow_copy.values() if isinstance(v, dict)
+        )
+        
+        if is_flat_map:
+            # Flat node map: treat whole workflow as node map
+            node_map = workflow_copy
+        else:
+            # Template format: use "prompt" key
+            node_map = workflow_copy.get("prompt", {})
+            if not node_map:
+                return workflow_copy
 
         for node_id, mapping in workflow.input_mapping.items():
-            if node_id in prompt_nodes:
+            if node_id in node_map:
                 for input_key, value in mapping.items():
                     if value in input_data:
-                        prompt_nodes[node_id][input_key] = input_data[value]
-                        # Also add to inputs dictionary for ComfyUI compatibility
-                        prompt_nodes[node_id]["inputs"][input_key] = input_data[value]
+                        # Set on the node's inputs dict directly
+                        if isinstance(node_map[node_id].get("inputs"), dict):
+                            node_map[node_id]["inputs"][input_key] = input_data[value]
+                        # Also set at node level for compatibility
+                        node_map[node_id][input_key] = input_data[value]
 
-        # Remove input_mapping and mapped keys from the copy as they're not needed for ComfyUI
+        # Remove input_mapping from the copy as it's not needed for ComfyUI
         workflow_copy.pop("input_mapping", None)
         # Remove any top-level keys that were mapped from input_data (except prompt)
         for input_key in list(input_data.keys()):
@@ -206,6 +225,32 @@ class WorkflowRegistry:
                 workflow_copy.pop(input_key, None)
 
         return workflow_copy
+
+
+    def build_workflow(self, workflow_id: str, **params) -> Optional[Dict[str, Any]]:
+        """Build a workflow for builtin builders.
+        
+        Args:
+            workflow_id: The workflow identifier (e.g., "wan22_ti2v")
+            **params: Parameters to pass to the builder function
+            
+        Returns:
+            Built workflow dict or None if no builder available
+        """
+        builder = _BUILTIN_BUILDERS.get(workflow_id)
+        if builder:
+            return builder(**params)
+        return None
+
+    def get_workflow_template(self, workflow_id: str) -> Optional[Dict[str, Any]]:
+        """Get a workflow template by ID (for legacy template-based workflows).
+        
+        Returns the workflow_json from the registry template.
+        """
+        workflow = self.workflows.get(workflow_id)
+        if workflow:
+            return workflow.workflow_json
+        return None
 
 
 # Global registry instance

@@ -257,6 +257,8 @@ class ComfyUIAdapter:
         Returns:
             Dict with workflow result
         """
+        import asyncio
+        
         timeout = timeout or self.settings.COMFYUI_TIMEOUT
         start_time = time.time()
         history_url = self.settings.COMFYUI_BASE_URL
@@ -279,8 +281,8 @@ class ComfyUIAdapter:
             except httpx.RequestError as e:
                 raise ComfyUIError(f"History request error: {str(e)}")
 
-            # Wait before next poll
-            time.sleep(poll_interval)
+            # Wait before next poll (async sleep)
+            await asyncio.sleep(poll_interval)
 
     async def get_workflow_history(self, prompt_id: Optional[str] = None) -> Dict[str, Any]:
         """

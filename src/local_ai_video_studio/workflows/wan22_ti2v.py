@@ -19,6 +19,7 @@ Verified node inventory (ComfyUI 0.46.0, host 192.168.0.108:8188):
   - CreateVideo           (images, fps, audio?, ...)
   - SaveVideo             (video, filename_prefix, format, codec)
   - LoadImage             (image)
+  - ImageBatch            (image1, image2) - deprecated but available
 """
 
 from __future__ import annotations
@@ -118,6 +119,7 @@ def build_wan22_ti2v_workflow(
     sampler_name: str = DEFAULT_SAMPLER,
     scheduler: str = DEFAULT_SCHEDULER,
     start_image: Optional[str] = None,
+    reference_images: Optional[List[str]] = None,
     filename_prefix: str = "video/local_ai_video_studio",
     resolution_preset: Optional[str] = None,
 ) -> Dict[str, Any]:
@@ -126,29 +128,11 @@ def build_wan22_ti2v_workflow(
     When ``start_image`` (a ComfyUI input filename) is supplied, the image is
     loaded via LoadImage and fed into Wan22ImageToVideoLatent for image-to-video.
     Without it the workflow performs text-to-video.
-    """
-def get_wan22_ti2v_template() -> Dict[str, Any]:
-    """Get a Wan 2.2 TI2V workflow template with placeholder values.
-    
-    Returns:
-        Workflow JSON template that can be used as a base
-    """
-    # Build with a placeholder prompt
-    return build_wan22_ti2v_workflow(
-        prompt="placeholder",
-        negative_prompt="",
-        width=DEFAULT_WIDTH,
-        height=DEFAULT_HEIGHT,
-        length=DEFAULT_LENGTH,
-        fps=DEFAULT_FPS,
-        steps=DEFAULT_STEPS,
-        cfg=DEFAULT_CFG,
-        shift=DEFAULT_SHIFT,
-        seed=0,
-        randomize_seed=False,
-    )
 
-
+    When ``reference_images`` is supplied, each reference is loaded via LoadImage
+    and wired appropriately (start_image -> latent node, ref_pad_image -> identity
+    conditioning, additional images via ImageBatch if available).
+    """
     if not prompt or not str(prompt).strip():
         raise WorkflowBuildError("A positive prompt is required")
 
@@ -169,6 +153,9 @@ def get_wan22_ti2v_template() -> Dict[str, Any]:
     shift = _clamp_float(shift, 0.0, 100.0, DEFAULT_SHIFT)
     seed_payload = _resolve_seed(seed, randomize_seed)
 
+    # Normalize reference_images to a list
+    reference_images = reference_images or []
+
     nodes: Dict[str, Any] = {
         # --- model loaders -------------------------------------------------
         "1": {
@@ -186,7 +173,7 @@ def get_wan22_ti2v_template() -> Dict[str, Any]:
                 "type": "wan",
                 "device": "default",
             },
-            "_meta": {"title": "Load CLIP (UMT5 XXL FP8)"},
+            "_meta": {"title": "Load CLIP (UMt5 XXL FP8)"},
         },
         "3": {
             "class_type": "VAELoader",
@@ -237,6 +224,24 @@ def get_wan22_ti2v_template() -> Dict[str, Any]:
         },
     }
 
+    # --- Handle reference images ---
+    load_image_nodes = {}
+    start_image_node_id = None
+    ref_pad_image_node_id = None
+
+    if reference_images:
+        for i, ref_img in enumerate(reference_images):
+            node_id = str(50 + i)  # Use 50+ for reference LoadImage nodes
+            load_image_nodes[node_id] = {
+                "class_type": "LoadImage",
+                "inputs": {"image": str(ref_img)},
+                "_meta": {"title": f"Load Reference Image {i + 1}"},
+            }
+            # Nodes must be part of the returned graph, not just bookkeeping.
+            nodes[node_id] = load_image_nodes[node_id]
+
+        start_image_node_id = "50"  # First reference image node
+
     # --- latent construction ------------------------------------------------
     if start_image:
         # Image-to-video: load the still and feed it to the Wan 2.2 latent node.
@@ -271,6 +276,32 @@ def get_wan22_ti2v_template() -> Dict[str, Any]:
             },
             "_meta": {"title": "Wan 2.2 I2V Latent"},
         }
+    elif reference_images:
+        # Text-to-video with reference images as start_image for latent
+        nodes["11"] = {
+            "class_type": "WanImageToVideo",
+            "inputs": {
+                "positive": ["6", 0],
+                "negative": ["7", 0],
+                "vae": ["3", 0],
+                "width": width,
+                "height": height,
+                "length": length,
+                "batch_size": 1,
+            },
+            "_meta": {"title": "Wan 2.2 Conditioning"},
+        }
+        nodes["12"] = {
+            "class_type": "Wan22ImageToVideoLatent",
+            "inputs": {
+                "vae": ["3", 0],
+                "width": width,
+                "height": height,
+                "length": length,
+                "batch_size": 1,
+            },
+            "_meta": {"title": "Wan 2.2 Empty Latent"},
+        }
     else:
         # Text-to-video: noise-only latent.
         nodes["11"] = {
@@ -297,6 +328,40 @@ def get_wan22_ti2v_template() -> Dict[str, Any]:
             },
             "_meta": {"title": "Wan 2.2 Empty Latent"},
         }
+
+    # --- Wire reference images into the workflow ---
+    if reference_images:
+        first_ref_node = start_image_node_id
+
+        # First reference -> start_image on latent node (if no explicit start_image)
+        if first_ref_node and not start_image:
+            nodes["12"]["inputs"]["start_image"] = [first_ref_node, 0]
+
+        # Always wire first reference to ref_pad_image on WanImageToVideo.
+        # ref_pad_image fills the padding frames of the image conditioning with
+        # this image instead of gray, anchoring identity without pinning frames.
+        nodes["11"]["inputs"]["ref_pad_image"] = [first_ref_node, 0]
+
+        # Additional references are batched with ImageBatch and their combined
+        # tensor is wired to ref_pad_image, so no reference is discarded.
+        # ImageBatch only declares image1/image2 inputs, so chaining batches is
+        # the only way to combine more than two references.
+        if len(reference_images) > 1:
+            previous_output = [first_ref_node, 0]
+            for i, node_id in enumerate(sorted(load_image_nodes, key=lambda n: int(n))[1:]):
+                batch_node_id = str(60 + i)
+                nodes[batch_node_id] = {
+                    "class_type": "ImageBatch",
+                    "inputs": {
+                        "image1": previous_output,
+                        "image2": [node_id, 0],
+                    },
+                    "_meta": {"title": f"ImageBatch (references {i + 1}+{i + 2})"},
+                }
+                previous_output = [batch_node_id, 0]
+
+            # Wire the final batch to ref_pad_image
+            nodes["11"]["inputs"]["ref_pad_image"] = previous_output
 
     # --- decode + save ------------------------------------------------------
     nodes["20"] = {
@@ -330,6 +395,28 @@ def get_wan22_ti2v_template() -> Dict[str, Any]:
     return nodes
 
 
+def get_wan22_ti2v_template() -> Dict[str, Any]:
+    """Get a Wan 2.2 TI2V workflow template with placeholder values.
+    
+    Returns:
+        Workflow JSON template that can be used as a base
+    """
+    # Build with a placeholder prompt
+    return build_wan22_ti2v_workflow(
+        prompt="placeholder",
+        negative_prompt="",
+        width=DEFAULT_WIDTH,
+        height=DEFAULT_HEIGHT,
+        length=DEFAULT_LENGTH,
+        fps=DEFAULT_FPS,
+        steps=DEFAULT_STEPS,
+        cfg=DEFAULT_CFG,
+        shift=DEFAULT_SHIFT,
+        seed=0,
+        randomize_seed=False,
+    )
+
+
 def describe_workflow(workflow: Dict[str, Any]) -> Dict[str, Any]:
     """Summarise a built workflow for UI display / logging."""
     latent = workflow.get("12", {}).get("inputs", {})
@@ -337,6 +424,15 @@ def describe_workflow(workflow: Dict[str, Any]) -> Dict[str, Any]:
     save = workflow.get("22", {}).get("inputs", {})
     positive = workflow.get("6", {}).get("inputs", {}).get("text", "")
     has_image = "5" in workflow
+    
+    # Check for reference images
+    reference_images = []
+    for node_id, node in workflow.items():
+        if node.get("class_type") == "LoadImage" and node_id != "5":
+            img = node.get("inputs", {}).get("image", "")
+            if img and img != "placeholder":
+                reference_images.append(img)
+    
     return {
         "mode": "image-to-video" if has_image else "text-to-video",
         "width": latent.get("width"),
@@ -351,6 +447,8 @@ def describe_workflow(workflow: Dict[str, Any]) -> Dict[str, Any]:
         "filename_prefix": save.get("filename_prefix"),
         "prompt": positive,
         "node_count": len(workflow),
+        "reference_images": reference_images,
+        "has_references": len(reference_images) > 0,
     }
 
 
@@ -372,6 +470,12 @@ def validate_workflow(workflow: Dict[str, Any]) -> List[str]:
                 isinstance(part, str) for part in value
             ):
                 referenced.add(value[0])
+            
+            # Check LoadImage nodes have non-empty image
+            if node.get("class_type") == "LoadImage":
+                img = inputs.get("image", "")
+                if not img or not str(img).strip():
+                    errors.append(f"LoadImage node {node_id} has empty image input")
 
     for node_id in referenced:
         if node_id not in workflow:
@@ -398,6 +502,7 @@ __all__ = [
     "VAE_MODEL",
     "RESOLUTION_PRESETS",
     "build_wan22_ti2v_workflow",
+    "get_wan22_ti2v_template",
     "describe_workflow",
     "validate_workflow",
     "workflow_to_json",

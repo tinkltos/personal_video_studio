@@ -7,7 +7,7 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional
 from uuid import uuid4
 
-from fastapi import APIRouter, File, Form, HTTPException, Query, UploadFile
+from fastapi import APIRouter, File, Form, HTTPException, Query, Request, UploadFile
 from fastapi.responses import FileResponse, JSONResponse
 from pydantic import BaseModel, Field, field_validator
 from sqlalchemy import text
@@ -15,6 +15,7 @@ from sqlalchemy import text
 from local_ai_video_studio.config import get_settings
 from local_ai_video_studio.database import (
     Character,
+    CharacterReference,
     GenerationJob,
     MediaAsset,
     Project,
@@ -28,6 +29,15 @@ from local_ai_video_studio.database import (
 from local_ai_video_studio.media_processor import MediaProcessor, MediaProcessorError
 from local_ai_video_studio.comfyui_adapter import ComfyUIAdapter, ComfyUIError
 from local_ai_video_studio.workflows import get_workflow_registry
+from local_ai_video_studio.workflows.wan22_ti2v import (
+    DEFAULT_CFG,
+    DEFAULT_FPS,
+    DEFAULT_HEIGHT,
+    DEFAULT_LENGTH,
+    DEFAULT_STEPS,
+    DEFAULT_WIDTH,
+    build_wan22_ti2v_workflow,
+)
 
 
 def parse_json_field(value: Optional[str]) -> Optional[Dict[str, Any]]:
@@ -74,6 +84,104 @@ def serialize_character_ids(character_ids: Optional[list]) -> Optional[str]:
     
     return json.dumps(character_ids_list)
 
+
+async def upload_reference_images_to_comfyui(adapter: ComfyUIAdapter, paths: List[Path]) -> List[str]:
+    """Upload reference images to ComfyUI server.
+    
+    Args:
+        adapter: ComfyUIAdapter instance
+        paths: List of Path objects pointing to image files
+        
+    Returns:
+        List of ComfyUI-returned names for the uploaded images
+        
+    Raises:
+        HTTPException: If upload fails
+    """
+    uploaded_names = []
+    for path in paths:
+        if not path.exists():
+            continue
+        result = await adapter.upload_image(path)
+        if not result.get("success"):
+            raise HTTPException(status_code=500, detail=f"Failed to upload {path}: {result.get('error', 'Unknown error')}")
+        data = result.get("data", {})
+        uploaded_names.append(data.get("name", str(path.name)))
+    return uploaded_names
+
+
+# Helper to persist uploaded character reference photographs.
+def _save_reference_photo(db, character_id: int, file: UploadFile) -> Dict[str, Any]:
+    """Save one uploaded reference photo for a character.
+
+    Returns the column values that should be inserted into
+    ``character_references``. Raises HTTPException(400) for non-images.
+    """
+    processor = MediaProcessor()
+    if not processor.validate_image(Path(file.filename)):
+        raise HTTPException(status_code=400, detail=f"Invalid image file: {file.filename}")
+
+    upload_dir = get_settings().upload_dir / "characters"
+    upload_dir.mkdir(parents=True, exist_ok=True)
+
+    filename = f"{uuid4()}_{file.filename}"
+    file_path = upload_dir / filename
+    with open(file_path, "wb") as f:
+        f.write(file.file.read())
+
+    width = height = None
+    try:
+        from PIL import Image as PILImage
+
+        with PILImage.open(file_path) as img:
+            width, height = img.size
+    except Exception:
+        pass
+
+    return {
+        "character_id": character_id,
+        "filename": filename,
+        "file_path": str(file_path),
+        "width": width,
+        "height": height,
+    }
+
+
+async def _save_reference_photos(db, character_id: int, files) -> List[Dict[str, Any]]:
+    """Persist several reference photos and assign positions after the last one."""
+    if not files:
+        return []
+
+    files = [f for f in files if f is not None and getattr(f, "filename", None)]
+    if not files:
+        return []
+
+    result = await db.execute(
+        text("SELECT COALESCE(MAX(position), -1) AS max_pos FROM character_references WHERE character_id = :character_id"),
+        {"character_id": character_id},
+    )
+    next_position = result.fetchone().max_pos + 1
+
+    saved: List[Dict[str, Any]] = []
+    for offset, file in enumerate(files):
+        values = _save_reference_photo(db, character_id, file)
+        values["position"] = next_position + offset
+        await db.execute(
+            text("""INSERT INTO character_references
+               (character_id, filename, file_path, width, height, is_primary, position, created_at)
+               VALUES (:character_id, :filename, :file_path, :width, :height, :is_primary, :position, :created_at)"""),
+            {**values, "is_primary": False, "created_at": datetime.now(timezone.utc)},
+        )
+        saved.append(values)
+
+    await db.commit()
+    return saved
+
+
+def _reference_photo_paths(files) -> List[Path]:
+    """Return the on-disk paths of already-read reference photo values."""
+    return [Path(v["file_path"]) for v in files]
+
 # Initialize router
 router = APIRouter(prefix="/api", tags=["API"])
 
@@ -90,17 +198,20 @@ async def init_db_if_needed():
     except Exception as e:
         print(f"Database initialization error: {e}")
 
-# Root endpoint
+
+def get_media_root() -> Path:
+    """Get the media root directory for the application."""
+    settings = get_settings()
+    media_root = settings.upload_dir / "media"
+    media_root.mkdir(parents=True, exist_ok=True)
+    return media_root
+
+
+# Root endpoint - the decorator version with startup event
 @router.get("/")
 async def root():
     """Root endpoint"""
     return {"message": "Local AI Video Studio API", "version": "0.1.0"}
-
-# Health check endpoint
-@router.get("/health")
-async def health_check():
-    """Health check endpoint"""
-    return {"status": "healthy"}
 
 
 # Models
@@ -139,16 +250,34 @@ class CharacterCreate(BaseModel):
         return parse_json_field(v)
 
 
+class CharacterReferenceResponse(BaseModel):
+    """Response model for character reference photographs"""
+    id: int
+    character_id: int
+    filename: str
+    file_path: str
+    thumbnail_path: Optional[str] = None
+    width: Optional[int] = None
+    height: Optional[int] = None
+    is_primary: bool = False
+    position: int = 0
+    created_at: datetime
+
+    class Config:
+        from_attributes = True
+
+
 class CharacterResponse(BaseModel):
     id: int
     project_id: Optional[int]
     name: str
-    description: Optional[str]
+    description: Optional[str] = None
     appearance: Optional[Dict[str, Any]] = None
     reference_image_path: Optional[str] = None
     character_sheet_path: Optional[str] = None
     visual_style: Optional[Dict[str, Any]] = None
     traits: Optional[str] = None
+    reference_photos: List[CharacterReferenceResponse] = []
     created_at: datetime
     updated_at: Optional[datetime] = None
 
@@ -253,6 +382,15 @@ class GenerationJobCreate(BaseModel):
     scene_id: Optional[int] = None
     workflow_id: str = Field(..., min_length=1)
     prompt: Optional[str] = None
+    character_id: Optional[int] = None
+    width: Optional[int] = None
+    height: Optional[int] = None
+    length: Optional[int] = None
+    fps: Optional[float] = None
+    steps: Optional[int] = None
+    cfg: Optional[float] = None
+    seed: Optional[int] = None
+    negative_prompt: Optional[str] = None
 
 
 class GenerationJobResponse(BaseModel):
@@ -380,42 +518,12 @@ async def delete_project(project_id: int):
 
 
 # Flat routes for testing compatibility (list/create only - no project_id filtering)
-@router.post("/characters", response_model=CharacterResponse, status_code=201)
-async def create_character_flat(character_data: Dict[str, Any]):
-    """Create a new character (flat route for testing)"""
-    async with get_db() as db:
-        now = datetime.now(timezone.utc)
-        
-        appearance = character_data.get("appearance")
-        visual_style = character_data.get("visual_style")
-        
-        result = await db.execute(
-            text("INSERT INTO characters (project_id, name, description, traits, appearance, reference_image_path, character_sheet_path, visual_style, created_at, updated_at) VALUES (NULL, :name, :description, :traits, :appearance, :reference_image_path, :character_sheet_path, :visual_style, :created_at, :updated_at)"),
-            {
-                "name": character_data["name"],
-                "description": character_data.get("description", ""),
-                "traits": character_data.get("traits", ""),
-                "appearance": json.dumps(appearance) if appearance else None,
-                "reference_image_path": character_data.get("reference_image_path"),
-                "character_sheet_path": character_data.get("character_sheet_path"),
-                "visual_style": json.dumps(visual_style) if visual_style else None,
-                "created_at": now,
-                "updated_at": now,
-            },
-        )
-        await db.commit()
-
-        character_id = result.lastrowid
-
-        result = await db.execute(text("SELECT * FROM characters WHERE id = :character_id"), {"character_id": character_id})
-        row = result.fetchone()
-
-        return CharacterResponse(**row._asdict())
+# Note: Character reference photo routes (D-002, D-007, D-008) are defined inline below
 
 
 @router.get("/projects/{project_id}/characters/{character_id}", response_model=CharacterResponse)
 async def get_character(project_id: int, character_id: int):
-    """Get a character by ID"""
+    """Get a character by ID, including its reference photographs."""
     async with get_db() as db:
         result = await db.execute(
             text("SELECT * FROM characters WHERE id = :character_id AND project_id = :project_id"),
@@ -426,12 +534,14 @@ async def get_character(project_id: int, character_id: int):
         if not row:
             raise HTTPException(status_code=404, detail="Character not found")
 
-        return CharacterResponse(**row._asdict())
+        char_dict = row._asdict()
+        char_dict["reference_photos"] = await _load_reference_photos(db, character_id)
+        return CharacterResponse(**char_dict)
 
 
 @router.get("/characters/{character_id}", response_model=CharacterResponse)
 async def get_character(character_id: int):
-    """Get a specific character by ID"""
+    """Get a specific character by ID, including its reference photographs."""
     async with get_db() as db:
         result = await db.execute(
             text("SELECT * FROM characters WHERE id = :character_id"),
@@ -442,79 +552,139 @@ async def get_character(character_id: int):
         if not row:
             raise HTTPException(status_code=404, detail="Character not found")
 
-        return CharacterResponse(**row._asdict())
+        char_dict = row._asdict()
+        char_dict["reference_photos"] = await _load_reference_photos(db, character_id)
+        return CharacterResponse(**char_dict)
 
 
 @router.get("/characters", response_model=List[CharacterResponse])
-async def list_characters():
+async def list_characters_flat():
     """List all characters (flat route for testing)"""
     async with get_db() as db:
         result = await db.execute(text("SELECT * FROM characters ORDER BY created_at DESC"))
         rows = result.all()
 
-        return [CharacterResponse(**row._asdict()) for row in rows]
+        # Build response with reference_photos populated
+        response_list = []
+        for row in rows:
+            char_dict = dict(row._asdict())
+            # Query for references
+            ref_result = await db.execute(
+                text("SELECT * FROM character_references WHERE character_id = :character_id ORDER BY position"),
+                {"character_id": char_dict["id"]}
+            )
+            refs = ref_result.all()
+            char_dict["reference_photos"] = [
+                {
+                    "id": ref.id,
+                    "character_id": ref.character_id,
+                    "filename": ref.filename,
+                    "file_path": ref.file_path,
+                    "thumbnail_path": ref.thumbnail_path,
+                    "width": ref.width,
+                    "height": ref.height,
+                    "is_primary": ref.is_primary,
+                    "position": ref.position,
+                    "created_at": ref.created_at,
+                }
+                for ref in refs
+            ]
+            response_list.append(CharacterResponse(**char_dict))
+        
+        return response_list
 
 
-@router.get("/reference-videos", response_model=List[ReferenceVideoResponse])
-async def list_reference_videos_flat():
-    """List all reference videos (flat route for testing)"""
+# Reference photograph routes (D-002, D-007, D-008)
+@router.get("/projects/{project_id}/reference-photos", response_model=List[CharacterReferenceResponse])
+async def list_reference_photos(project_id: int):
+    """List all reference photos for a project (flat route for testing)"""
     async with get_db() as db:
-        result = await db.execute(text("SELECT * FROM reference_videos ORDER BY created_at DESC"))
+        result = await db.execute(text("SELECT * FROM character_references ORDER BY created_at DESC"))
         rows = result.all()
+        
+        return [CharacterReferenceResponse(**row._asdict()) for row in rows]
 
-        return [ReferenceVideoResponse(**row._asdict()) for row in rows]
 
-
-@router.get("/scenes", response_model=List[SceneResponse])
-async def list_scenes_flat():
-    """List all scenes (flat route for testing)"""
+@router.get("/characters/{character_id}/references", response_model=List[CharacterReferenceResponse])
+async def list_character_references(character_id: int):
+    """List all reference photos for a character (D-007)"""
     async with get_db() as db:
-        result = await db.execute(text("SELECT * FROM scenes ORDER BY created_at DESC"))
+        # Verify character exists
+        result = await db.execute(text("SELECT * FROM characters WHERE id = :character_id"), {"character_id": character_id})
+        char = result.fetchone()
+        
+        if not char:
+            raise HTTPException(status_code=404, detail="Character not found")
+        
+        # Get references
+        result = await db.execute(
+            text("SELECT * FROM character_references WHERE character_id = :character_id ORDER BY position, created_at"),
+            {"character_id": character_id}
+        )
         rows = result.all()
+        
+        return [CharacterReferenceResponse(**row._asdict()) for row in rows]
 
-        return [SceneResponse(**row._asdict()) for row in rows]
 
-
-@router.get("/jobs", response_model=List[GenerationJobResponse])
-async def list_generation_jobs_flat():
-    """List all generation jobs (flat route for testing)"""
+@router.delete("/characters/{character_id}/references/{ref_id}")
+async def delete_character_reference(character_id: int, ref_id: int):
+    """Delete a character reference photograph (D-008)"""
     async with get_db() as db:
-        result = await db.execute(text("SELECT * FROM generation_jobs ORDER BY created_at DESC"))
-        rows = result.all()
+        # Verify reference belongs to character
+        result = await db.execute(
+            text("SELECT * FROM character_references WHERE id = :ref_id AND character_id = :character_id"),
+            {"ref_id": ref_id, "character_id": character_id}
+        )
+        row = result.fetchone()
+        
+        if not row:
+            raise HTTPException(status_code=404, detail="Reference not found")
+        
+        # Delete file if exists
+        file_path = Path(row.file_path)
+        if file_path.exists():
+            file_path.unlink()
+        
+        # Delete from database
+        await db.execute(text("DELETE FROM character_references WHERE id = :ref_id"), {"ref_id": ref_id})
+        await db.commit()
+        
+        return {"success": True, "ref_id": ref_id}
 
-        return [GenerationJobResponse(**row._asdict()) for row in rows]
 
+@router.post("/characters/{character_id}/references", response_model=CharacterReferenceResponse, status_code=201)
+async def add_character_reference(
+    character_id: int,
+    file: Optional[UploadFile] = File(None),
+    reference_photos: Optional[List[UploadFile]] = File(None),
+):
+    """Add one or more reference photographs to a character.
 
-# Media gallery routes (aliases for frontend compatibility)
-@router.get("/media-gallery", response_model=List[MediaAssetResponse])
-async def list_media_gallery():
-    """List all media assets (alias for frontend)"""
+    ``file`` keeps backwards compatibility with a single upload; the
+    repeatable ``reference_photos`` field is the multi-photo path used by the UI.
+    """
+    uploads = [f for f in ([file] + list(reference_photos or [])) if f is not None]
+    uploads = [f for f in uploads if getattr(f, "filename", None)]
+
     async with get_db() as db:
-        result = await db.execute(text("SELECT * FROM media_assets ORDER BY created_at DESC"))
-        rows = result.all()
+        result = await db.execute(
+            text("SELECT * FROM characters WHERE id = :character_id"),
+            {"character_id": character_id},
+        )
+        if not result.fetchone():
+            raise HTTPException(status_code=404, detail="Character not found")
 
-        return [MediaAssetResponse(**row._asdict()) for row in rows]
+        saved = await _save_reference_photos(db, character_id, uploads)
+        if not saved:
+            raise HTTPException(status_code=400, detail="No reference photos supplied")
 
+        result = await db.execute(
+            text("SELECT * FROM character_references WHERE character_id = :character_id ORDER BY position DESC"),
+            {"character_id": character_id},
+        )
+        row = result.fetchone()
 
-# Frontend compatibility routes (no /api prefix)
-@frontend_router.get("/media-gallery", response_model=List[MediaAssetResponse])
-async def list_media_gallery_frontend():
-    """List all media assets (frontend compatibility)"""
-    async with get_db() as db:
-        result = await db.execute(text("SELECT * FROM media_assets ORDER BY created_at DESC"))
-        rows = result.all()
-
-        return [MediaAssetResponse(**row._asdict()) for row in rows]
-
-
-@router.get("/media", response_model=List[MediaAssetResponse])
-async def list_media_flat():
-    """List all media assets (flat route for testing)"""
-    async with get_db() as db:
-        result = await db.execute(text("SELECT * FROM media_assets ORDER BY created_at DESC"))
-        rows = result.all()
-
-        return [MediaAssetResponse(**row._asdict()) for row in rows]
+        return CharacterReferenceResponse(**row._asdict())
 
 
 # Character routes
@@ -527,8 +697,9 @@ async def create_character(
     reference_image: Optional[UploadFile] = File(None),
     character_sheet: Optional[UploadFile] = File(None),
     visual_style: str = Form(""),
+    reference_photos: Optional[List[UploadFile]] = File(None),
 ):
-    """Create a new character"""
+    """Create a new character with any number of reference photographs."""
     processor = MediaProcessor()
 
     # Parse JSON fields safely
@@ -596,15 +767,31 @@ async def create_character(
 
         character_id = result.lastrowid
 
+        # Persist any reference photographs (repeatable field).
+        await _save_reference_photos(db, character_id, reference_photos)
+
         result = await db.execute(text("SELECT * FROM characters WHERE id = :character_id"), {"character_id": character_id})
         row = result.fetchone()
 
-        return CharacterResponse(**row._asdict())
+        char_dict = row._asdict()
+        char_dict["reference_photos"] = await _load_reference_photos(db, character_id)
+        return CharacterResponse(**char_dict)
+
+
+async def _load_reference_photos(db, character_id: int) -> List[Dict[str, Any]]:
+    """Return a character's reference photographs as plain dicts, ordered."""
+    result = await db.execute(
+        text("""SELECT * FROM character_references
+                WHERE character_id = :character_id
+                ORDER BY position, created_at"""),
+        {"character_id": character_id},
+    )
+    return [r._asdict() for r in result.fetchall()]
 
 
 @router.get("/projects/{project_id}/characters", response_model=List[CharacterResponse])
 async def list_characters(project_id: int):
-    """List all characters for a project"""
+    """List all characters for a project, each with its reference photographs."""
     async with get_db() as db:
         result = await db.execute(
             text("SELECT * FROM characters WHERE project_id = :project_id ORDER BY created_at DESC"),
@@ -612,12 +799,43 @@ async def list_characters(project_id: int):
         )
         rows = result.all()
 
-        return [CharacterResponse(**row._asdict()) for row in rows]
+        responses = []
+        for row in rows:
+            char_dict = row._asdict()
+            char_dict["reference_photos"] = await _load_reference_photos(db, char_dict["id"])
+            responses.append(CharacterResponse(**char_dict))
+        return responses
 
 
 @router.put("/characters/{character_id}", response_model=CharacterResponse)
-async def update_character(character_id: int, character: CharacterCreate):
-    """Update an existing character (no file uploads)"""
+async def update_character(
+    character_id: int,
+    request: Request,
+    name: Optional[str] = Form(None),
+    description: Optional[str] = Form(None),
+    appearance: Optional[str] = Form(None),
+    visual_style: Optional[str] = Form(None),
+    traits: Optional[str] = Form(None),
+    project_id: Optional[int] = Form(None),
+    reference_photos: Optional[List[UploadFile]] = File(None),
+):
+    """Update a character.
+
+    Accepts multipart/form-data (with a repeatable ``reference_photos`` field
+    that *appends* without discarding existing photographs) or a legacy JSON
+    body for backwards compatibility.
+    """
+    character: Optional[CharacterCreate] = None
+    content_type = (request.headers.get("content-type") or "").lower()
+
+    if "multipart/form-data" not in content_type:
+        try:
+            body = await request.json()
+        except Exception:
+            body = {}
+        if body:
+            character = CharacterCreate(**body)
+
     async with get_db() as db:
         # Check if character exists
         result = await db.execute(text("SELECT * FROM characters WHERE id = :character_id"), {"character_id": character_id})
@@ -626,38 +844,78 @@ async def update_character(character_id: int, character: CharacterCreate):
         if not row:
             raise HTTPException(status_code=404, detail="Character not found")
 
+        current = row._asdict()
         now = datetime.now(timezone.utc)
+
+        appearance_json = (
+            parse_json_field_safe(appearance)
+            if appearance is not None
+            else (json.dumps(character.appearance) if character and character.appearance else current.get("appearance"))
+        )
+        visual_style_json = (
+            parse_json_field_safe(visual_style)
+            if visual_style is not None
+            else (json.dumps(character.visual_style) if character and character.visual_style else current.get("visual_style"))
+        )
+
         await db.execute(
             text("""UPDATE characters
                SET name = :name, description = :description, appearance = :appearance,
-                   visual_style = :visual_style, updated_at = :updated_at
+                   visual_style = :visual_style, traits = :traits, project_id = :project_id,
+                   updated_at = :updated_at
                WHERE id = :character_id"""),
             {
-                "name": character.name,
-                "description": character.description,
-                "appearance": character.appearance,
-                "visual_style": character.visual_style,
+                "name": name if name is not None else (character.name if character else current.get("name")),
+                "description": description if description is not None else (character.description if character else current.get("description")),
+                "appearance": appearance_json,
+                "visual_style": visual_style_json,
+                "traits": traits if traits is not None else current.get("traits"),
+                "project_id": project_id if project_id is not None else current.get("project_id"),
                 "updated_at": now,
-                "character_id": character_id
+                "character_id": character_id,
             },
         )
         await db.commit()
 
+        # Append (never replace) reference photographs.
+        await _save_reference_photos(db, character_id, reference_photos)
+
         result = await db.execute(text("SELECT * FROM characters WHERE id = :character_id"), {"character_id": character_id})
         row = result.fetchone()
-
-        return CharacterResponse(**row._asdict())
+        char_dict = row._asdict()
+        char_dict["reference_photos"] = await _load_reference_photos(db, character_id)
+        return CharacterResponse(**char_dict)
 
 
 @router.delete("/characters/{character_id}")
 async def delete_character(character_id: int):
-    """Delete a character"""
+    """Delete a character and its reference photographs from disk."""
     async with get_db() as db:
+        # Collect reference files to remove after the row is gone.
+        ref_paths = [
+            r.file_path
+            for r in (
+                await db.execute(
+                    text("SELECT file_path FROM character_references WHERE character_id = :character_id"),
+                    {"character_id": character_id},
+                )
+            ).fetchall()
+        ]
+
         result = await db.execute(text("DELETE FROM characters WHERE id = :character_id"), {"character_id": character_id})
         await db.commit()
 
         if result.rowcount == 0:
             raise HTTPException(status_code=404, detail="Character not found")
+
+        # Best-effort file cleanup; never fail the request because of it.
+        for file_path in ref_paths:
+            try:
+                path = Path(file_path)
+                if path.exists():
+                    path.unlink()
+            except OSError as exc:
+                print(f"Could not remove reference file {file_path}: {exc}")
 
         return {"success": True, "character_id": character_id}
 
@@ -675,6 +933,8 @@ async def upload_reference_video(
     if not processor.validate_video(Path(file.filename)):
         raise HTTPException(status_code=400, detail="Invalid video file")
 
+    now = datetime.now(timezone.utc)
+
     async with get_db() as db:
         # Save video file
         upload_dir = get_settings().upload_dir / "reference-videos"
@@ -690,45 +950,46 @@ async def upload_reference_video(
         # Get video info
         video_info = await processor.get_video_info(file_path)
 
-        # Insert reference video record
-        import datetime
+        # Insert reference video record.
+        # NB: the ``reference_videos`` table has no ``filename`` column; the
+        # original filename is kept in ``name`` for display.
         result = await db.execute(
             text("""INSERT INTO reference_videos
-               (project_id, name, filename, file_path, duration, width, height, fps, created_at)
-               VALUES (:project_id, :name, :filename, :file_path, :duration, :width, :height, :fps, :created_at)"""),
+               (project_id, name, description, file_path, duration, width, height, fps, created_at)
+               VALUES (:project_id, :name, :description, :file_path, :duration, :width, :height, :fps, :created_at)"""),
             {
                 "project_id": project_id,
-                "name": filename,
-                "filename": filename,
+                "name": file.filename or filename,
+                "description": None,
                 "file_path": str(file_path),
                 "duration": video_info.get("duration"),
                 "width": video_info.get("width"),
                 "height": video_info.get("height"),
                 "fps": video_info.get("fps"),
-                "created_at": datetime.now(timezone.utc),
+                "created_at": now,
             },
         )
         await db.commit()
 
         video_id = result.lastrowid
 
-        # Generate thumbnail
+        # Generate thumbnail. MediaProcessor writes into temp_dir, so move the
+        # generated file into the persistent thumbnails directory.
         thumbnail_path = None
         try:
-            thumb_path = await processor.generate_thumbnail(file_path, time=1.0)
+            temp_thumb = await processor.generate_thumbnail(file_path, time=1.0)
             thumb_filename = f"thumb_{uuid4()}.jpg"
-            thumb_path = get_media_root() / "thumbnails" / thumb_filename
-            thumb_path.parent.mkdir(parents=True, exist_ok=True)
-
-            thumb_path.write_bytes(thumb_path.read_bytes())
-            thumbnail_path = str(thumb_path)
+            final_thumb = get_settings().thumbnail_dir / thumb_filename
+            final_thumb.parent.mkdir(parents=True, exist_ok=True)
+            final_thumb.write_bytes(Path(temp_thumb).read_bytes())
+            thumbnail_path = str(final_thumb)
         except Exception as e:
             print(f"Thumbnail generation error: {e}")
 
         # Update with thumbnail path
         await db.execute(
-            text("UPDATE reference_videos SET thumbnail_path = ? WHERE id = ?"),
-            (thumbnail_path, video_id),
+            text("UPDATE reference_videos SET thumbnail_path = :thumbnail_path WHERE id = :video_id"),
+            {"thumbnail_path": thumbnail_path, "video_id": video_id},
         )
         await db.commit()
 
@@ -923,29 +1184,130 @@ async def download_media(media_id: int):
 
 
 # Generation job routes
+async def _build_generation_workflow(
+    job: GenerationJobCreate,
+    db,
+) -> Dict[str, Any]:
+    """Build the ComfyUI prompt for a generation job.
+
+    Character reference photographs are uploaded to ComfyUI and wired into the
+    workflow so the render uses the intended identity. A character without
+    references degrades gracefully to text-to-video and records
+    ``reference_images: []``.
+    """
+    workflow_registry = get_workflow_registry()
+    workflow = workflow_registry.get_workflow(job.workflow_id)
+
+    if not workflow:
+        raise HTTPException(status_code=404, detail="Workflow not found")
+
+    reference_images: List[str] = []
+    character_id = job.character_id
+
+    if character_id:
+        result = await db.execute(
+            text("SELECT id, name FROM characters WHERE id = :character_id"),
+            {"character_id": character_id},
+        )
+        character_row = result.fetchone()
+        if not character_row:
+            raise HTTPException(status_code=404, detail="Character not found")
+
+        result = await db.execute(
+            text("""SELECT * FROM character_references
+                    WHERE character_id = :character_id
+                    ORDER BY is_primary DESC, position, created_at"""),
+            {"character_id": character_id},
+        )
+        reference_rows = result.all()
+
+        if reference_rows:
+            paths = [Path(r._asdict()["file_path"]) for r in reference_rows]
+            async with ComfyUIAdapter() as adapter:
+                reference_images = await upload_reference_images_to_comfyui(adapter, paths)
+
+    input_data: Dict[str, Any] = {
+        "prompt": job.prompt,
+        "negative_prompt": job.negative_prompt,
+        "character_id": character_id,
+        "reference_images": reference_images,
+    }
+    for key in ("width", "height", "length", "fps", "steps", "cfg", "seed"):
+        value = getattr(job, key)
+        if value is not None:
+            input_data[key] = value
+
+    if job.workflow_id == "wan22_ti2v":
+        prompt = build_wan22_ti2v_workflow(
+            prompt=job.prompt or "a beautiful scene",
+            negative_prompt=job.negative_prompt,
+            reference_images=reference_images or None,
+            width=job.width or DEFAULT_WIDTH,
+            height=job.height or DEFAULT_HEIGHT,
+            length=job.length or DEFAULT_LENGTH,
+            fps=job.fps or DEFAULT_FPS,
+            steps=job.steps or DEFAULT_STEPS,
+            cfg=job.cfg or DEFAULT_CFG,
+            seed=job.seed,
+            filename_prefix=f"video/lavs_project_{job.project_id}",
+        )
+    else:
+        # Legacy template workflows: apply input mapping.
+        prompt = workflow_registry.map_inputs(workflow, input_data)
+
+    return prompt, input_data
+
+
 @router.post("/projects/{project_id}/generation-jobs", response_model=GenerationJobResponse)
 async def create_generation_job(job: GenerationJobCreate):
-    """Create a new generation job"""
+    """Create a generation job, upload character references and submit to ComfyUI."""
     async with get_db() as db:
-        # Get workflow
-        workflow_registry = get_workflow_registry()
-        workflow = workflow_registry.get_workflow(job.workflow_id)
-
-        if not workflow:
-            raise HTTPException(status_code=404, detail="Workflow not found")
+        prompt, input_data = await _build_generation_workflow(job, db)
 
         # Insert job
         now = datetime.now(timezone.utc)
         result = await db.execute(
             text("""INSERT INTO generation_jobs
-               (project_id, scene_id, workflow_id, prompt, status, progress, created_at)
-               VALUES (:project_id, :scene_id, :workflow_id, :prompt, :status, :progress, :created_at)"""),
-            {"project_id": job.project_id, "scene_id": job.scene_id, "workflow_id": job.workflow_id, 
-             "prompt": job.prompt, "status": "queued", "progress": 0, "created_at": now},
+               (project_id, scene_id, workflow_id, prompt, status, progress,
+                input_data, created_at)
+               VALUES (:project_id, :scene_id, :workflow_id, :prompt, :status, :progress,
+                       :input_data, :created_at)"""),
+            {
+                "project_id": job.project_id,
+                "scene_id": job.scene_id,
+                "workflow_id": job.workflow_id,
+                "prompt": job.prompt,
+                "status": "queued",
+                "progress": 0,
+                "input_data": json.dumps(input_data),
+                "created_at": now,
+            },
         )
         await db.commit()
 
         job_id = result.lastrowid
+
+        # Submit to ComfyUI so the worker picks it up.
+        try:
+            async with ComfyUIAdapter() as adapter:
+                comfyui_result, comfyui_prompt_id = await adapter.submit_workflow(prompt)
+
+            await db.execute(
+                text("""UPDATE generation_jobs
+                        SET comfyui_prompt_id = :prompt_id, status = 'running',
+                            started_at = :started_at
+                        WHERE id = :id"""),
+                {"prompt_id": comfyui_prompt_id, "started_at": now, "id": job_id},
+            )
+            await db.commit()
+        except ComfyUIError as e:
+            await db.execute(
+                text("""UPDATE generation_jobs SET status = 'failed', error_message = :error
+                        WHERE id = :id"""),
+                {"error": str(e), "id": job_id},
+            )
+            await db.commit()
+            raise HTTPException(status_code=502, detail=f"ComfyUI submission failed: {e}")
 
         result = await db.execute(text("SELECT * FROM generation_jobs WHERE id = :job_id"), {"job_id": job_id})
         row = result.fetchone()
@@ -970,7 +1332,7 @@ async def list_generation_jobs(project_id: int):
 async def get_generation_job(job_id: int):
     """Get a generation job by ID"""
     async with get_db() as db:
-        result = await db.execute(text("SELECT * FROM generation_jobs WHERE id = ?"), (job_id,))
+        result = await db.execute(text("SELECT * FROM generation_jobs WHERE id = :job_id"), {"job_id": job_id})
         row = result.fetchone()
 
         if not row:
