@@ -120,8 +120,17 @@ describe('GenerationConfiguration', () => {
       screen.getByRole('textbox', { name: /Negative prompt/i })
     ).toBeInTheDocument();
 
-    // Generation parameters are all exposed.
-    for (const label of ['Width', 'Height', 'Length (frames)', 'FPS', 'Steps', 'CFG']) {
+    // Generation parameters are all exposed. Duration and FPS are the user-facing
+    // clip-length controls; "Frame count" is derived and shown read-only in style.
+    for (const label of [
+      'Duration (seconds)',
+      'FPS',
+      'Frame count',
+      'Width',
+      'Height',
+      'Steps',
+      'CFG',
+    ]) {
       expect(screen.getByLabelText(label)).toBeInTheDocument();
     }
   });
@@ -237,9 +246,13 @@ describe('GenerationConfiguration', () => {
       workflowId: 'wan22_ti2v',
       prompt: 'Test prompt',
       characterId: 7,
-      width: 704,
-      height: 384,
-      length: 49,
+      width: 832,
+      height: 480,
+      length: 81,
+      duration: 5,
+      fps: 16,
+      steps: 20,
+      cfg: 5,
     });
 
     // The success banner and the snackbar both carry the text; assert on the Alert

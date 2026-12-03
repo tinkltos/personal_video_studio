@@ -221,10 +221,12 @@ export const api = {
       width: data.width,
       height: data.height,
       length: data.length,
+      duration: data.duration,
       fps: data.fps,
       steps: data.steps,
       cfg: data.cfg,
       seed: data.seed,
+      resolution_preset: data.resolutionPreset,
     };
     const response = await apiClient.post<GenerationJob>(
       `/projects/${data.projectId}/generation-jobs`,

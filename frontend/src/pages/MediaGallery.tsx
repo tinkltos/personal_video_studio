@@ -243,11 +243,11 @@ export default function MediaGallery() {
                     </Typography>
                   )}
 
-                  {asset.duration && (
+                  {asset.duration ? (
                     <Typography variant="caption" color="text.secondary">
-                      {asset.duration}s
+                      {asset.duration.toFixed(2)}s
                     </Typography>
-                  )}
+                  ) : null}
                 </CardContent>
 
                 <CardActions sx={{ p: 2, borderTop: '1px solid #e0e0e0' }}>

@@ -141,10 +141,13 @@ export interface GenerationParams {
   width?: number;
   height?: number;
   length?: number;
+  /** Clip duration in seconds; the backend converts this to a frame count. */
+  duration?: number;
   fps?: number;
   steps?: number;
   cfg?: number;
   seed?: number;
+  resolutionPreset?: string;
 }
 
 export interface ApiResponse<T> {

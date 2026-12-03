@@ -36,7 +36,11 @@ from local_ai_video_studio.workflows.wan22_ti2v import (
     DEFAULT_LENGTH,
     DEFAULT_STEPS,
     DEFAULT_WIDTH,
+    RESOLUTION_PRESETS,
     build_wan22_ti2v_workflow,
+    describe_workflow,
+    duration_for_frames,
+    frames_from_duration,
 )
 
 
@@ -85,6 +89,59 @@ def serialize_character_ids(character_ids: Optional[list]) -> Optional[str]:
     return json.dumps(character_ids_list)
 
 
+def _resolve_stored_path(raw_path: str) -> Path:
+    """Resolve a path stored in the database to an existing file on disk.
+
+    Paths recorded by earlier runs are *relative* to the project root (for
+    example ``media/uploads/characters/x.jpg``). Resolving them against the
+    current working directory breaks as soon as the server is started from
+    anywhere other than the project root — which is exactly how a worktree or
+    a systemd unit behaves — and the failure is silent, because callers simply
+    skip files they cannot find.
+
+    This helper tries the raw path, then the configured upload/media roots,
+    then the process CWD's parents, and returns the first existing location.
+    When nothing matches it returns the best candidate with a stable absolute
+    form so the caller can report a precise error instead of skipping it.
+    """
+    if not raw_path:
+        return Path(str(raw_path))
+
+    candidate = Path(raw_path)
+    if candidate.is_absolute() and candidate.exists():
+        return candidate
+
+    settings = get_settings()
+    search_roots: List[Path] = []
+    for value in (
+        getattr(settings, "upload_dir", None),
+        getattr(settings, "media_root", None),
+    ):
+        if value:
+            root = Path(value)
+            if root not in search_roots:
+                search_roots.append(root)
+
+    # 1. Directly under each configured storage root.
+    for root in search_roots:
+        for base in (root, root.parent):
+            for probe in (base / candidate, base.parent / candidate):
+                if probe.exists():
+                    return probe
+
+    # 2. Search upwards from CWD for the directory that actually holds it.
+    cwd = Path.cwd()
+    for directory in (cwd, *cwd.parents):
+        probe = directory / candidate
+        if probe.exists():
+            return probe
+
+    # 3. Fall back to the upload root, which is where new writes go.
+    if search_roots:
+        return search_roots[0] / candidate.name
+    return candidate
+
+
 async def upload_reference_images_to_comfyui(adapter: ComfyUIAdapter, paths: List[Path]) -> List[str]:
     """Upload reference images to ComfyUI server.
     
@@ -99,12 +156,16 @@ async def upload_reference_images_to_comfyui(adapter: ComfyUIAdapter, paths: Lis
         HTTPException: If upload fails
     """
     uploaded_names = []
-    for path in paths:
+    for raw_path in paths:
+        path = _resolve_stored_path(str(raw_path))
         if not path.exists():
-            continue
+            raise HTTPException(
+                status_code=404,
+                detail=f"Reference image not found on disk: {raw_path}",
+            )
         result = await adapter.upload_image(path)
         if not result.get("success"):
-            raise HTTPException(status_code=500, detail=f"Failed to upload {path}: {result.get('error', 'Unknown error')}")
+            raise HTTPException(status_code=500, detail=f"Failed to upload {raw_path}: {result.get('error', 'Unknown error')}")
         data = result.get("data", {})
         uploaded_names.append(data.get("name", str(path.name)))
     return uploaded_names
@@ -390,12 +451,18 @@ class GenerationJobCreate(BaseModel):
     character_id: Optional[int] = None
     width: Optional[int] = None
     height: Optional[int] = None
+    # Duration in seconds. Mutually preferred over `length`: when supplied, the
+    # frame count is derived as round(duration * fps) snapped to the nearest
+    # Wan-legal 4n+1 value. `length` is still accepted for backwards
+    # compatibility and for callers that speak in frames.
+    duration: Optional[float] = None
     length: Optional[int] = None
     fps: Optional[float] = None
     steps: Optional[int] = None
     cfg: Optional[float] = None
     seed: Optional[int] = None
     negative_prompt: Optional[str] = None
+    resolution_preset: Optional[str] = None
 
 
 class GenerationJobResponse(BaseModel):
@@ -1216,10 +1283,16 @@ async def _build_generation_workflow(
 ) -> Dict[str, Any]:
     """Build the ComfyUI prompt for a generation job.
 
-    Character reference photographs are uploaded to ComfyUI and wired into the
-    workflow so the render uses the intended identity. A character without
-    references degrades gracefully to text-to-video and records
-    ``reference_images: []``.
+    Character reference photographs are uploaded to ComfyUI. The primary
+    reference is promoted to ``start_image`` inside the Wan 2.2 graph, so the
+    identity genuinely conditions the render; the remaining references cannot
+    condition the TI2V-5B model (its VAE encoder consumes only the first frame
+    of a batched start image) and are recorded as
+    ``unused_reference_images`` so the caller is not misled.
+
+    Duration is accepted in seconds and is the preferred form. It is converted
+    to a Wan-legal 4n+1 frame count via ``frames_from_duration`` so the UI and
+    the sampler can never disagree about clip length.
     """
     workflow_registry = get_workflow_registry()
     workflow = workflow_registry.get_workflow(job.workflow_id)
@@ -1228,6 +1301,7 @@ async def _build_generation_workflow(
         raise HTTPException(status_code=404, detail="Workflow not found")
 
     reference_images: List[str] = []
+    reference_paths: List[Path] = []
     character_id = job.character_id
 
     if character_id:
@@ -1248,17 +1322,38 @@ async def _build_generation_workflow(
         reference_rows = result.all()
 
         if reference_rows:
-            paths = [Path(r._asdict()["file_path"]) for r in reference_rows]
+            reference_paths = [Path(r._asdict()["file_path"]) for r in reference_rows]
             async with ComfyUIAdapter() as adapter:
-                reference_images = await upload_reference_images_to_comfyui(adapter, paths)
+                reference_images = await upload_reference_images_to_comfyui(
+                    adapter, reference_paths
+                )
+
+    # --- resolve duration / fps / frames ------------------------------------
+    fps = job.fps or DEFAULT_FPS
+    if job.duration is not None and job.duration > 0:
+        length = frames_from_duration(job.duration, fps)
+    elif job.length is not None and job.length > 0:
+        length = job.length
+    else:
+        length = DEFAULT_LENGTH
+    # Echo back the *effective* values so the UI can show what was really used.
+    resolved_duration = duration_for_frames(length, fps)
 
     input_data: Dict[str, Any] = {
         "prompt": job.prompt,
         "negative_prompt": job.negative_prompt,
         "character_id": character_id,
         "reference_images": reference_images,
+        "duration": resolved_duration,
+        "length": length,
+        "fps": fps,
+        "steps": job.steps or DEFAULT_STEPS,
+        "cfg": job.cfg or DEFAULT_CFG,
+        "seed": job.seed,
     }
-    for key in ("width", "height", "length", "fps", "steps", "cfg", "seed"):
+    if job.resolution_preset:
+        input_data["resolution_preset"] = job.resolution_preset
+    for key in ("width", "height"):
         value = getattr(job, key)
         if value is not None:
             input_data[key] = value
@@ -1270,13 +1365,24 @@ async def _build_generation_workflow(
             reference_images=reference_images or None,
             width=job.width or DEFAULT_WIDTH,
             height=job.height or DEFAULT_HEIGHT,
-            length=job.length or DEFAULT_LENGTH,
-            fps=job.fps or DEFAULT_FPS,
+            length=length,
+            fps=fps,
             steps=job.steps or DEFAULT_STEPS,
             cfg=job.cfg or DEFAULT_CFG,
             seed=job.seed,
             filename_prefix=f"video/lavs_project_{job.project_id}",
+            resolution_preset=job.resolution_preset,
         )
+        # Record exactly which images will condition the render, for audit.
+        summary = describe_workflow(prompt)
+        input_data["start_image"] = summary.get("start_image")
+        input_data["conditioning_reference"] = summary.get("start_image")
+        if reference_images and summary.get("start_image"):
+            input_data["unused_reference_images"] = [
+                img for img in reference_images if img != summary.get("start_image")
+            ]
+        else:
+            input_data["unused_reference_images"] = []
     else:
         # Legacy template workflows: apply input mapping.
         prompt = workflow_registry.map_inputs(workflow, input_data)
