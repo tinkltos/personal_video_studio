@@ -8,31 +8,24 @@
  * - Responsive behavior (sidebar drawer on mobile/tablet)
  */
 
-import * as React from 'react';
+import React, { useState, useEffect } from 'react';
 import {
   Box,
   AppBar,
   Toolbar,
   IconButton,
-  CssBaseline,
   Drawer,
   List,
-  ListItem,
   ListItemButton,
   ListItemIcon,
   ListItemText,
-  Slide,
 } from '@mui/material';
 import {
-  HomeIcon,
-  MenuIcon,
-  ArrowBackIcon,
+  Menu as MenuIcon,
+  Dashboard as DashboardIcon,
 } from '@mui/icons-material';
-import { useState, useEffect } from 'react';
 import { useNavigate, useLocation } from 'react-router-dom';
 import { useTheme } from '@mui/material/styles';
-
-import { getThemeOptions } from '../../theme';
 
 export type NavItem = {
   key: string;
@@ -42,16 +35,16 @@ export type NavItem = {
 };
 
 export const NAV_ITEMS: NavItem[] = [
-  { key: 'dashboard', label: 'Dashboard', icon: HomeIcon, path: '/dashboard' },
-  { key: 'projects', label: 'Projects', icon: HomeIcon, path: '/projects' },
-  { key: 'characters', label: 'Characters', icon: HomeIcon, path: '/characters' },
-  { key: 'scenes', label: 'Scenes', icon: HomeIcon, path: '/scenes' },
-  { key: 'storyboard', label: 'Storyboard', icon: HomeIcon, path: '/storyboard' },
-  { key: 'generation-queue', label: 'Generation Queue', icon: HomeIcon, path: '/generation-queue' },
-  { key: 'media-gallery', label: 'Media Gallery', icon: HomeIcon, path: '/media-gallery' },
-  { key: 'reference-videos', label: 'Reference Videos', icon: HomeIcon, path: '/reference-videos' },
-  { key: 'comfyui-status', label: 'ComfyUI Status', icon: HomeIcon, path: '/comfyui-status' },
-  { key: 'generation-configuration', label: 'Generation Configuration', icon: HomeIcon, path: '/generation-configuration' },
+  { key: 'dashboard', label: 'Dashboard', icon: DashboardIcon, path: '/dashboard' },
+  { key: 'projects', label: 'Projects', icon: DashboardIcon, path: '/projects' },
+  { key: 'characters', label: 'Characters', icon: DashboardIcon, path: '/characters' },
+  { key: 'scenes', label: 'Scenes', icon: DashboardIcon, path: '/scenes' },
+  { key: 'storyboard', label: 'Storyboard', icon: DashboardIcon, path: '/storyboard' },
+  { key: 'generation-queue', label: 'Generation Queue', icon: DashboardIcon, path: '/generation-queue' },
+  { key: 'media-gallery', label: 'Media Gallery', icon: DashboardIcon, path: '/media-gallery' },
+  { key: 'reference-videos', label: 'Reference Videos', icon: DashboardIcon, path: '/reference-videos' },
+  { key: 'comfyui-status', label: 'ComfyUI Status', icon: DashboardIcon, path: '/comfyui-status' },
+  { key: 'generation-configuration', label: 'Generation Configuration', icon: DashboardIcon, path: '/generation-configuration' },
 ];
 
 export type SidebarCollapsedState = {
@@ -60,7 +53,7 @@ export type SidebarCollapsedState = {
 };
 
 export const useSidebarCollapsed = (): SidebarCollapsedState => {
-  const [isCollapsed, setIsCollapsed] = React.useState<boolean>(false);
+  const [isCollapsed, setIsCollapsed] = useState<boolean>(false);
 
   useEffect(() => {
     const prefersReducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -154,7 +147,7 @@ export const AppShell: React.FC<AppShellProps> = ({ children }) => {
                 }}
                 onClick={() => navigate('/dashboard')}
               >
-                <HomeIcon sx={{ fontSize: 20 }} />
+                <DashboardIcon sx={{ fontSize: 20 }} />
               </IconButton>
             )}
           </Box>
@@ -183,12 +176,9 @@ export const AppShell: React.FC<AppShellProps> = ({ children }) => {
           {/* Sidebar */}
           <Drawer
             variant="persistent"
-            type="left"
             sx={{
               width: drawerWidth,
               flexShrink: 0,
-              bgcolor: '#ffffff',
-              borderRight: '1px solid #cbd5e1',
               '& .MuiDrawer-paper': {
                 width: drawerWidth,
                 boxSizing: 'border-box',
@@ -205,7 +195,7 @@ export const AppShell: React.FC<AppShellProps> = ({ children }) => {
                   transition: theme.transitions.create('transform'),
                 }}
               >
-                {isCollapsed ? <ArrowBackIcon sx={{ fontSize: 20 }} /> : <MenuIcon sx={{ fontSize: 20 }} />}
+                {isCollapsed ? <DashboardIcon sx={{ fontSize: 20 }} /> : <MenuIcon sx={{ fontSize: 20 }} />}
               </IconButton>
 
               <Box sx={{ pl: isCollapsed ? 0 : 4 }}>
@@ -227,9 +217,9 @@ export const AppShell: React.FC<AppShellProps> = ({ children }) => {
                       }}
                     >
                       <ListItemIcon sx={{ minWidth: isCollapsed ? 32 : 24 }}>
-                        {item.icon}
+                        <item.icon sx={{ fontSize: isCollapsed ? 20 : 24 }} />
                       </ListItemIcon>
-                      <ListItemText primary={item.label} sx={{ sx: { fontWeight: isCollapsed ? 500 : undefined } }} />
+                      <ListItemText primary={item.label} sx={{ fontWeight: isCollapsed ? 500 : undefined }} />
                     </ListItemButton>
                   </List>
                 ))}

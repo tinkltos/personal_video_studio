@@ -15,12 +15,12 @@ export const NavGroupLabels: Record<NavGroup, string> = {
   SYSTEM: 'System',
 };
 
-export const NavItem = {
-  key: 'string',
-  label: 'string',
-  icon: 'React.ComponentType',
-  path: 'string',
-  group: NavGroup,
+export type NavItem = {
+  key: string;
+  label: string;
+  icon: React.ComponentType<{ sx?: any }>;
+  path: string;
+  group?: NavGroup;
 };
 
 export const navigationItems: {

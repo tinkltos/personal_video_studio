@@ -7,9 +7,7 @@
  - GlobalHeader for header with project selector and status
  */
 
-import * as React from 'react';
 import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom';
-import { CssBaseline } from '@mui/material';
 import { AppShell } from './components/layout/AppShell';
 import { GlobalHeader } from './components/header/GlobalHeader';
 import { ProjectContextProvider } from './context/ProjectContext';
@@ -36,12 +34,7 @@ function App() {
         {/* Application Shell with responsive sidebar */}
         <AppShell>
           {/* Global Header with project selector and status indicators */}
-          <GlobalHeader
-            title="Local AI Video Studio"
-            showProjectSelector={true}
-            showComfyUIStatus={true}
-            showGenerationQueue={true}
-          />
+          <GlobalHeader />
 
           {/* Routes */}
           <Routes>

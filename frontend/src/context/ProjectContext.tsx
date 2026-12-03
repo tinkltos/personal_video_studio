@@ -8,14 +8,14 @@
  */
 
 import * as React from 'react';
-import { useLocalStorage } from '../../hooks/useLocalStorage';
-import { Project } from '../../types';
-import { api } from '../../api/client';
+import { useLocalStorage } from '../hooks/useLocalStorage';
+import { Project } from '../types';
+import { api } from '../api/client';
 
 // Export types for external use
 export interface ProjectContextValue {
-  currentProject: Project | null;
-  setCurrentProject: (project: Project | null) => void;
+  currentProject: Project | null | undefined;
+  setCurrentProject: (project: Project | null | undefined) => void;
   loadProjectFromStorage: () => void;
   hasActiveProject: boolean;
   projectCount: number;
@@ -29,12 +29,14 @@ export const ProjectContext = React.createContext<ProjectContextValue>({
   loadProjectFromStorage: () => {},
   hasActiveProject: false,
   projectCount: 0,
+  projects: [],
+  fetchProjects: async () => {},
 });
 
 export const ProjectContextProvider: React.FC<{ children: React.ReactNode }> = ({
   children,
 }) => {
-  const [currentProject, setCurrentProjectLocal] = useLocalStorage<Project | null>('current_project', null);
+  const [currentProject, setCurrentProjectLocal] = useLocalStorage<Project | null>('current_project', { defaultValue: null });
   const [projects, setProjects] = React.useState<Project[]>([]);
 
   const loadProjectFromStorage = (): void => {
@@ -43,11 +45,8 @@ export const ProjectContextProvider: React.FC<{ children: React.ReactNode }> = (
 
   const fetchProjects = async (): Promise<void> => {
     try {
-      const response = await api.get('/projects');
-      if (response.ok) {
-        const data = await response.json();
-        setProjects(data);
-      }
+      const projects = await api.listProjects();
+      setProjects(projects);
     } catch (error) {
       console.error('Failed to fetch projects:', error);
     }
@@ -62,8 +61,8 @@ export const ProjectContextProvider: React.FC<{ children: React.ReactNode }> = (
 
   const value: ProjectContextValue = {
     currentProject,
-    setCurrentProject: (project: Project | null) => {
-      setCurrentProjectLocal(project);
+    setCurrentProject: (project: Project | null | undefined) => {
+      setCurrentProjectLocal(project ?? null);
     },
     loadProjectFromStorage,
     hasActiveProject,

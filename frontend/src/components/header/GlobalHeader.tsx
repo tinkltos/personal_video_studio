@@ -1,22 +1,21 @@
-import * as React from 'react';
 import {
   AppBar,
   Toolbar,
   Typography,
   IconButton,
   Chip,
-  Avatar,
   Box,
   Menu,
   MenuItem,
   ListItemIcon,
   Divider,
+  Avatar,
 } from '@mui/material';
 import {
-  Dashboard as DashboardIcon,
+  AccountCircle as AccountIcon,
   Settings as SettingsIcon,
   Logout as LogoutIcon,
-  AccountCircle as AccountIcon,
+  Dashboard as DashboardIcon,
 } from '@mui/icons-material';
 import { useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
@@ -26,11 +25,10 @@ import { api } from '../../api/client';
 
 export type GlobalHeaderProps = {
   onMenuClick?: () => void;
-  isSidebarCollapsed?: boolean;
 };
 
-export const GlobalHeader: React.FC<GlobalHeaderProps> = ({ onMenuClick, isSidebarCollapsed }) => {
-  const { projects, currentProject, setCurrentProject, fetchProjects } = useProject();
+export const GlobalHeader: React.FC<GlobalHeaderProps> = ({ onMenuClick }) => {
+  const { projects, currentProject } = useProject();
   const [anchorEl, setAnchorEl] = useState<null | HTMLElement>(null);
   const [comfyuiStatus, setComfyuiStatus] = useState<'connected' | 'disconnected' | 'unknown'>('unknown');
   const [queueCount, setQueueCount] = useState(0);
@@ -39,8 +37,8 @@ export const GlobalHeader: React.FC<GlobalHeaderProps> = ({ onMenuClick, isSideb
   useEffect(() => {
     const checkComfyuiStatus = async () => {
       try {
-        const response = await api.get('/system_stats');
-        if (response.ok) {
+        const response = await api.getSystemStats();
+        if (response.status === 200) {
           setComfyuiStatus('connected');
         } else {
           setComfyuiStatus('disconnected');
@@ -52,10 +50,9 @@ export const GlobalHeader: React.FC<GlobalHeaderProps> = ({ onMenuClick, isSideb
 
     const checkQueueCount = async () => {
       try {
-        const response = await api.get('/generation/queue');
-        if (response.ok) {
-          const data = await response.json();
-          setQueueCount(data.length || 0);
+        const response = await api.getGenerationQueue();
+        if (response.status === 200) {
+          setQueueCount(response.data.length || 0);
         }
       } catch {
         // Ignore errors

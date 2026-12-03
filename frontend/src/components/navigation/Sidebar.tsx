@@ -1,22 +1,22 @@
-import { useEffect, useState } from 'react';
+import { useEffect, createElement } from 'react';
 import {
   Box,
-  Container,
   List,
-  ListItem,
+  ListItemButton,
   ListItemIcon,
   ListItemText,
   Tooltip,
-  Link as MuiLink,
 } from '@mui/material';
+import { Link as RouterLink } from 'react-router-dom';
 import {
   Dashboard,
   FolderOpen,
   PlayCircleOutline,
   Settings as SettingsIcon,
+  Menu as MenuIcon,
 } from '@mui/icons-material';
 import { useLocation, useNavigate } from 'react-router-dom';
-import { COLORS, SPACING, BORDER_RADIUS } from '@/theme';
+import { COLORS, BORDER_RADIUS } from '../../theme';
 
 export type NavGroup = 'WORKSPACE' | 'PRODUCTION' | 'GENERATION' | 'SYSTEM';
 
@@ -63,20 +63,18 @@ export const Sidebar: React.FC<SidebarProps> = ({
   }, [isCollapsed, location.pathname, navigate]);
 
   return (
-    <Container maxWidth="lg" sx={{ pt: 2, pb: 2 }}>
+    <Box sx={{ pt: 2, pb: 2 }}>
       <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
         <Box>
           <Tooltip title="Local AI Video Studio">
-            <MuiLink
-              component="div"
-              sx={{
+            <div
+              style={{
                 textDecoration: 'none',
                 color: COLORS.neutral[700],
-                '&:hover': { color: COLORS.purple[600] },
               }}
             >
-              <span sx={{ fontWeight: 600, fontSize: '1rem' }}>Local AI Video Studio</span>
-            </MuiLink>
+              <span style={{ fontWeight: 600, fontSize: '1rem' }}>Local AI Video Studio</span>
+            </div>
           </Tooltip>
         </Box>
         <Box sx={{ mr: 1 }}>
@@ -84,7 +82,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
             <MenuIcon
               fontSize="inherit"
               sx={{ color: COLORS.neutral[500], cursor: 'pointer' }}
-              onClick={() => setIsCollapsed((prev) => !prev)}
+              onClick={() => setIsCollapsed(!isCollapsed)}
             />
           </Tooltip>
         </Box>
@@ -97,18 +95,18 @@ export const Sidebar: React.FC<SidebarProps> = ({
             const isActive = currentPath === item.to;
 
             return (
-              <ListItem
+              <ListItemButton
                 key={group}
-                button
-                component={MuiLink}
+                component={RouterLink}
                 to={item.to}
-                selected={isActive}
+                selected={!!isActive}
+                onClick={() => handleRouteClick(item.to)}
                 sx={{
                   my: 1,
                   px: 2,
                   borderRadius: BORDER_RADIUS.md,
                   bgcolor: isActive ? COLORS.purple[50] : 'transparent',
-                  '& .MuiListItem-text': {
+                  '& .MuiListItemText-root': {
                     color: isActive ? COLORS.purple[600] : COLORS.neutral[700],
                   },
                   '&:hover': {
@@ -117,19 +115,19 @@ export const Sidebar: React.FC<SidebarProps> = ({
                 }}
               >
                 <ListItemIcon sx={{ minWidth: 24, color: isActive ? COLORS.purple[600] : COLORS.neutral[500] }}>
-                  {item.icon}
+                  {createElement(item.icon)}
                 </ListItemIcon>
                 <ListItemText primary={item.label} sx={{ color: isActive ? COLORS.purple[600] : COLORS.neutral[700] }} />
                 {isCollapsed && (
                   <Tooltip title={item.label} sx={{ m: 1 }}>
-                    <span sx={{ fontSize: 0.75, color: COLORS.neutral[400] }}>&nbsp;</span>
+                    <Box sx={{ fontSize: 0.75, color: COLORS.neutral[400] }}>&nbsp;</Box>
                   </Tooltip>
                 )}
-              </ListItem>
+              </ListItemButton>
             );
           })}
         </List>
       </Box>
-    </Container>
+    </Box>
   );
 };

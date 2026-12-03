@@ -6,8 +6,8 @@
  */
 
 import { useContext } from 'react';
-import { ProjectContext, ProjectContextValue } from '../../context/ProjectContext';
-import { Project } from '../../types';
+import { ProjectContext, ProjectContextValue } from '../context/ProjectContext';
+import type { Project } from '../types';
 
 export interface UseProjectReturn extends ProjectContextValue {}
 
@@ -16,8 +16,8 @@ export interface UseProjectReturn extends ProjectContextValue {}
  * Useful for components that may or may not be wrapped in the provider
  */
 export const useProjectSafe = (): {
-  currentProject: Project | null;
-  setCurrentProject: (project: Project | null) => void;
+  currentProject: Project | null | undefined;
+  setCurrentProject: (project: Project | null | undefined) => void;
   hasActiveProject: boolean;
   projects: Project[];
   fetchProjects: () => Promise<void>;
@@ -34,7 +34,7 @@ export const useProjectSafe = (): {
       };
     }
     return {
-      currentProject: context.currentProject,
+      currentProject: context.currentProject ?? null,
       setCurrentProject: context.setCurrentProject,
       hasActiveProject: context.hasActiveProject,
       projects: context.projects,

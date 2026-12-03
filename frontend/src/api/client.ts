@@ -179,6 +179,11 @@ export const api = {
     return response.data;
   },
 
+  listJobs: async () => {
+    const response = await apiClient.get<GenerationJob[]>('/jobs');
+    return response.data;
+  },
+
   listGenerationJobs: async (projectId: number) => {
     const response = await apiClient.get<GenerationJob[]>(`/projects/${projectId}/generation-jobs`);
     return response.data;

@@ -47,12 +47,8 @@ export default function GenerationQueue() {
       setError(null);
 
       // Fetch all jobs from the system
-      const response = await fetch('http://localhost:8000/api/jobs');
-      if (!response.ok) {
-        throw new Error('Failed to load jobs');
-      }
-      const jobsResponse = await response.json();
-      setJobs(jobsResponse as any);
+      const jobsResponse = await api.listJobs();
+      setJobs(jobsResponse);
     } catch (err) {
       setError('Failed to load generation queue');
       console.error(err);
