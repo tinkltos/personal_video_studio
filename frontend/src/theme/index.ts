@@ -9,7 +9,7 @@
  * Transitions: smooth, subtle
  */
 
-import { type ThemeOptions, type PaletteOptions, type TypographyOptions } from '@mui/material/styles';
+import { type ThemeOptions } from '@mui/material/styles';
 
 export const COLORS = {
   // Neutral grays
@@ -97,12 +97,7 @@ export const getThemeOptions = (): ThemeOptions => ({
       light: COLORS.neutral[400],
       dark: COLORS.neutral[800],
     },
-    neutral: {
-      ...COLORS.neutral,
-    },
-    semantic: {
-      ...COLORS.semantic,
-    },
+
     background: {
       default: COLORS.neutral[50],
       paper: COLORS.neutral[100],
@@ -177,13 +172,11 @@ export const getThemeOptions = (): ThemeOptions => ({
     borderRadius: BORDER_RADIUS.md,
   },
   shadows: [
-    ...Object.values(SHADOWS),
-    // Additional shadows for MUI compatibility
-    '0 5px 5px -3px rgba(0, 0, 0, 0.2), 0 8px 10px 1px rgba(0, 0, 0, 0.14), 0 3px 14px 2px rgba(0, 0, 0, 0.12)',
-    '0 5px 5px -3px rgba(0, 0, 0, 0.2), 0 8px 10px 1px rgba(0, 0, 0, 0.14), 0 3px 14px 2px rgba(0, 0, 0, 0.12)',
-    '0 5px 5px -3px rgba(0, 0, 0, 0.2), 0 8px 10px 1px rgba(0, 0, 0, 0.14), 0 3px 14px 2px rgba(0, 0, 0, 0.12)',
-    '0 5px 5px -3px rgba(0, 0, 0, 0.2), 0 8px 10px 1px rgba(0, 0, 0, 0.14), 0 3px 14px 2px rgba(0, 0, 0, 0.12)',
-    '0 5px 5px -3px rgba(0, 0, 0, 0.2), 0 8px 10px 1px rgba(0, 0, 0, 0.14), 0 3px 14px 2px rgba(0, 0, 0, 0.12)',
+    'none',
+    '0 1px 2px 0 rgba(0, 0, 0, 0.05)',
+    '0 4px 6px -1px rgba(0, 0, 0, 0.1), 0 2px 4px -1px rgba(0, 0, 0, 0.06)',
+    '0 10px 15px -3px rgba(0, 0, 0, 0.1), 0 4px 6px -2px rgba(0, 0, 0, 0.05)',
+    '0 20px 25px -5px rgba(0, 0, 0, 0.1), 0 10px 10px -5px rgba(0, 0, 0, 0.04)',
     '0 5px 5px -3px rgba(0, 0, 0, 0.2), 0 8px 10px 1px rgba(0, 0, 0, 0.14), 0 3px 14px 2px rgba(0, 0, 0, 0.12)',
     '0 5px 5px -3px rgba(0, 0, 0, 0.2), 0 8px 10px 1px rgba(0, 0, 0, 0.14), 0 3px 14px 2px rgba(0, 0, 0, 0.12)',
     '0 5px 5px -3px rgba(0, 0, 0, 0.2), 0 8px 10px 1px rgba(0, 0, 0, 0.14), 0 3px 14px 2px rgba(0, 0, 0, 0.12)',
@@ -206,12 +199,9 @@ export const getThemeOptions = (): ThemeOptions => ({
     '0 5px 5px -3px rgba(0, 0, 0, 0.2), 0 8px 10px 1px rgba(0, 0, 0, 0.14), 0 3px 14px 2px rgba(0, 0, 0, 0.12)',
   ],
   transitions: {
-    create: (property: string, duration?: string | typeof TRANSITIONS[keyof typeof TRANSITIONS]) =>
-      `${duration || TRANSITIONS.standard} cubic-bezier(0.4, 0, 0.2, 1)`,
-    shorten: (easing: string) => easing,
-    durations: TRANSITIONS,
+    create: (props: string | string[]) =>
+      `${typeof props === 'string' ? props : props.join(', ')} cubic-bezier(0.4, 0, 0.2, 1)`,
   },
-  mixBlendMode: 'normal',
 });
 
 // Re-export types for convenience

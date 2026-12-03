@@ -1,9 +1,8 @@
-import { useEffect, useState } from 'react';
+import { useEffect } from 'react';
 import {
   Box,
   List,
   ListItem,
-  ListItemButton,
   ListItemIcon,
   ListItemText,
   Typography,
@@ -13,18 +12,16 @@ import {
 import { Menu as MenuIcon } from '@mui/icons-material';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { COLORS, BORDER_RADIUS, TRANSITIONS } from '../../theme';
-import { NAV_GROUPS, ALL_NAV_ITEMS, NavItem } from '../../config/navigation';
+import { NAV_GROUPS } from '../../config/navigation';
 
 export interface SidebarProps {
   isCollapsed: boolean;
   setIsCollapsed: (collapsed: boolean) => void;
-  currentPath: string;
 }
 
 export const Sidebar: React.FC<SidebarProps> = ({
   isCollapsed,
   setIsCollapsed,
-  currentPath,
 }) => {
   const location = useLocation();
   const navigate = useNavigate();
@@ -112,7 +109,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
               transform: isCollapsed ? 'rotate(180deg)' : 'rotate(0deg)',
               transition: TRANSITIONS.standard,
             }}
-            onClick={() => setIsCollapsed((prev) => !prev)}
+            onClick={() => setIsCollapsed(!isCollapsed)}
           />
         </Tooltip>
       </Box>

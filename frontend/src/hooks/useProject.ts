@@ -6,8 +6,8 @@
  */
 
 import { useContext } from 'react';
-import { ProjectContext, ProjectContextValue } from '../../context/ProjectContext';
-import { Project } from '../../types';
+import { ProjectContext, ProjectContextValue } from '../context/ProjectContext';
+import { Project } from '../types';
 
 export interface UseProjectReturn extends ProjectContextValue {}
 

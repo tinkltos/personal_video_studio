@@ -29,8 +29,8 @@ export type GlobalHeaderProps = {
   isSidebarCollapsed?: boolean;
 };
 
-export const GlobalHeader: React.FC<GlobalHeaderProps> = ({ onMenuClick, isSidebarCollapsed }) => {
-  const { projects, currentProject, setCurrentProject, fetchProjects } = useProject();
+export const GlobalHeader: React.FC<GlobalHeaderProps> = ({ onMenuClick }) => {
+  const { projects, currentProject } = useProject();
   const [anchorEl, setAnchorEl] = useState<null | HTMLElement>(null);
   const [comfyuiStatus, setComfyuiStatus] = useState<'connected' | 'disconnected' | 'unknown'>('unknown');
   const [queueCount, setQueueCount] = useState(0);
@@ -39,12 +39,11 @@ export const GlobalHeader: React.FC<GlobalHeaderProps> = ({ onMenuClick, isSideb
   useEffect(() => {
     const checkComfyuiStatus = async () => {
       try {
-        const response = await api.get('/system_stats');
-        if (response.ok) {
-          setComfyuiStatus('connected');
-        } else {
-          setComfyuiStatus('disconnected');
-        }
+        // `/comfyui/status` is the real connectivity check. `/system_stats`
+        // is not a route on this backend, so using it here made the header
+        // permanently report "ComfyUI Offline" while the app was online.
+        await api.getComfyUIStatus();
+        setComfyuiStatus('connected');
       } catch {
         setComfyuiStatus('disconnected');
       }
@@ -52,11 +51,16 @@ export const GlobalHeader: React.FC<GlobalHeaderProps> = ({ onMenuClick, isSideb
 
     const checkQueueCount = async () => {
       try {
-        const response = await api.get('/generation/queue');
-        if (response.ok) {
-          const data = await response.json();
-          setQueueCount(data.length || 0);
-        }
+        // Generation jobs are scoped to a project, so the queue badge counts
+        // unfinished jobs across the projects the header can see.
+        const projects = await api.listProjects();
+        const perProject = await Promise.all(
+          projects.map((project) => api.listGenerationJobs(project.id).catch(() => []))
+        );
+        const active = perProject
+          .flat()
+          .filter((job) => job.status === 'queued' || job.status === 'running');
+        setQueueCount(active.length);
       } catch {
         // Ignore errors
       }

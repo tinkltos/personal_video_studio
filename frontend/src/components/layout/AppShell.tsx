@@ -10,31 +10,23 @@
  */
 
 import * as React from 'react';
-import { Box, CssBaseline, AppBar, Toolbar, Drawer, DrawerProps, styled } from '@mui/material';
-import { useState, useEffect } from 'react';
-import { useTheme } from '@mui/material/styles';
+import { Box, CssBaseline, Drawer, styled } from '@mui/material';
+import { useEffect } from 'react';
 
 import { GlobalHeader } from '../header/GlobalHeader';
 import { Sidebar, SidebarProps } from '../navigation/Sidebar';
-import { NAV_ITEMS, ALL_NAV_ITEMS, getNavItemByPath, getActiveGroupForPath } from '../../config/navigation';
 
 const DRAWER_WIDTH = 240;
 const DRAWER_WIDTH_COLLAPSED = 64;
 
 const MainContent = styled('main', { shouldForwardProp: (prop) => prop !== 'open' && prop !== 'drawerWidth' })(
-  ({ theme, open, drawerWidth }: { theme: any; open: boolean; drawerWidth: number }) => ({
+  ({ theme }: { theme: any }) => ({
     flexGrow: 1,
     padding: theme.spacing(3),
-    transition: theme.transitions.create('margin', {
-      easing: theme.transitions.easing.sharp,
-      duration: theme.transitions.duration.leavingScreen,
-    }),
-    marginLeft: open ? drawerWidth : 0,
-    [theme.breakpoints.down('sm')]: {
-      marginLeft: 0,
-    },
   })
 );
+
+
 
 export type AppShellProps = {
   children: React.ReactNode;
@@ -62,7 +54,6 @@ export const useSidebarCollapsed = (): { isCollapsed: boolean; setIsCollapsed: (
 
 export const AppShell: React.FC<AppShellProps> = ({ children }) => {
   const { isCollapsed, setIsCollapsed } = useSidebarCollapsed();
-  const theme = useTheme();
   const [mobileOpen, setMobileOpen] = React.useState(false);
 
   const drawerWidth = isCollapsed ? DRAWER_WIDTH_COLLAPSED : DRAWER_WIDTH;
@@ -74,25 +65,7 @@ export const AppShell: React.FC<AppShellProps> = ({ children }) => {
   const sidebarProps: SidebarProps = {
     isCollapsed,
     setIsCollapsed,
-    currentPath: window.location.pathname,
   };
-
-  const drawer = (
-    <Box
-      sx={{
-        width: drawerWidth,
-        flexShrink: 0,
-        '& .MuiDrawer-paper': {
-          width: drawerWidth,
-          boxSizing: 'border-box',
-          borderRight: '1px solid #e2e8f0',
-          bgcolor: '#ffffff',
-        },
-      }}
-    >
-      <Sidebar {...sidebarProps} />
-    </Box>
-  );
 
   return (
     <Box sx={{ display: 'flex', minHeight: '100vh', bgcolor: '#f8fafc' }}>
@@ -162,8 +135,6 @@ export const AppShell: React.FC<AppShellProps> = ({ children }) => {
 
       {/* Main Content */}
       <MainContent
-        open={!isCollapsed}
-        drawerWidth={drawerWidth}
         sx={{
           bgcolor: '#f8fafc',
           minHeight: 'calc(100vh - 64px)',

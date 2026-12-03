@@ -40,9 +40,9 @@ export function useLocalStorage<T>(
     (value: T | ((val: T) => T)) => {
       try {
         const valueToStore = value instanceof Function ? value(storedValue as T) : value;
-        const valueToStoreSerial = serializing ? JSON.stringify(valueToStore) : valueToStore;
+        const valueToStoreSerial = serializing ? JSON.stringify(valueToStore) : valueToStore as string;
         storage.setItem(key, valueToStoreSerial);
-        setStoredValue(valueToStoreSerial);
+        setStoredValue(valueToStore);
       } catch (error) {
         console.warn(`Error setting localStorage key "${key}":`, error);
       }

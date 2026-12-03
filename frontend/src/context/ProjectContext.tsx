@@ -9,7 +9,7 @@
 
 import * as React from 'react';
 import { useLocalStorage } from '../hooks/useLocalStorage';
-import { Project } from '../../types';
+import { Project } from '../types';
 import { api } from '../api/client';
 
 // Export types for external use
@@ -29,6 +29,8 @@ export const ProjectContext = React.createContext<ProjectContextValue>({
   loadProjectFromStorage: () => {},
   hasActiveProject: false,
   projectCount: 0,
+  projects: [],
+  fetchProjects: async () => {},
 });
 
 export const ProjectContextProvider: React.FC<{ children: React.ReactNode }> = ({
