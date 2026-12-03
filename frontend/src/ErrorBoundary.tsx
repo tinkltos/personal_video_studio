@@ -77,7 +77,7 @@ export class ErrorBoundary extends Component<Props, State> {
       return (
         <ThemeProvider theme={theme}>
           <CssBaseline />
-          <Container maxWidth="xl" style={{ padding: '2rem' }}>
+          <Container maxWidth={false} disableGutters>
             <Paper sx={{ p: 4, border: '1px solid #333', mb: 3 }}>
               <Box display="flex" alignItems="center" gap={2} mb={2}>
                 <ErrorIcon style={{ fontSize: 48, color: '#f44336' }} />

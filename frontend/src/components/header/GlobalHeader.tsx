@@ -23,6 +23,7 @@ import { useNavigate } from 'react-router-dom';
 
 import { useProject } from '../../context/ProjectContext';
 import { api } from '../../api/client';
+import { HEADER_HEIGHT } from '../layout/AppShell';
 
 export type GlobalHeaderProps = {
   onMenuClick?: () => void;
@@ -95,20 +96,38 @@ export const GlobalHeader: React.FC<GlobalHeaderProps> = ({ onMenuClick }) => {
       sx={{
         bgcolor: '#ffffff',
         boxShadow: '0 2px 4px rgba(0, 0, 0, 0.05)',
+        // The header spans the whole viewport and sits above the sidebar
+        // drawer, whose paper starts below it.
         width: '100%',
+        ml: 0,
+        // Drawer paper uses z-index 1200, so the header must be higher to
+        // stay clickable and never be covered by navigation.
+        zIndex: { xs: 1201, sm: 1300 },
+        height: HEADER_HEIGHT,
         p: 0,
       }}
     >
-      <Toolbar sx={{ justifyContent: 'space-between', minHeight: 64 }}>
+      <Toolbar
+        sx={{
+          justifyContent: 'space-between',
+          minHeight: HEADER_HEIGHT,
+          // Keep header children from expanding the bar vertically.
+          height: HEADER_HEIGHT,
+          px: { xs: 1.5, sm: 2 },
+          // Header content must stay on one row and never force a scrollbar.
+          flexWrap: 'nowrap',
+          '& .MuiChip-label': { whiteSpace: 'nowrap' },
+        }}
+      >
         {/* Left side - Menu button and logo */}
-        <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
+        <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, minWidth: 0, flexShrink: 0 }}>
           <IconButton
             color="inherit"
             aria-label="Open drawer"
             onClick={onMenuClick}
             sx={{
-              mr: 1,
               display: { sm: 'none' },
+              flexShrink: 0,
             }}
           >
             <DashboardIcon />
@@ -120,13 +139,13 @@ export const GlobalHeader: React.FC<GlobalHeaderProps> = ({ onMenuClick }) => {
             component="a"
             href="/dashboard"
             sx={{
-              mr: 2,
               display: { xs: 'none', sm: 'flex' },
               fontFamily: 'monospace',
               fontWeight: 700,
               letterSpacing: '.1rem',
               color: 'inherit',
               textDecoration: 'none',
+              minWidth: 0,
             }}
           >
             <span style={{ color: '#6366f1' }}>🎬</span>
@@ -135,7 +154,15 @@ export const GlobalHeader: React.FC<GlobalHeaderProps> = ({ onMenuClick }) => {
         </Box>
 
         {/* Center - Project selector */}
-        <Box sx={{ flexGrow: 1, display: 'flex', justifyContent: 'center', px: 2 }}>
+        <Box
+          sx={{
+            flexGrow: 1,
+            display: 'flex',
+            justifyContent: 'center',
+            minWidth: 0,
+            px: { xs: 1, sm: 2 },
+          }}
+        >
           {projects.length > 0 ? (
             <Chip
               label={currentProject?.name || 'Select Project'}
@@ -143,6 +170,12 @@ export const GlobalHeader: React.FC<GlobalHeaderProps> = ({ onMenuClick }) => {
               sx={{
                 cursor: 'pointer',
                 fontWeight: 500,
+                maxWidth: '100%',
+                '& .MuiChip-label': {
+                  overflow: 'hidden',
+                  textOverflow: 'ellipsis',
+                  display: 'block',
+                },
                 '&:hover': {
                   bgcolor: '#f1f5f9',
                 },
@@ -164,13 +197,17 @@ export const GlobalHeader: React.FC<GlobalHeaderProps> = ({ onMenuClick }) => {
         </Box>
 
         {/* Right side - Status and profile */}
-        <Box sx={{ display: 'flex', alignItems: 'center', gap: 2 }}>
+        <Box sx={{ display: 'flex', alignItems: 'center', gap: { xs: 0.5, sm: 2 }, flexShrink: 0, minWidth: 0 }}>
           {/* ComfyUI Status */}
           <Chip
             label={comfyuiStatus === 'connected' ? 'ComfyUI' : 'ComfyUI Offline'}
             color={comfyuiStatus === 'connected' ? 'success' : 'error'}
             size="small"
-            sx={{ fontWeight: 500 }}
+            sx={{
+              fontWeight: 500,
+              display: { xs: 'none', sm: 'inline-flex' },
+              flexShrink: 0,
+            }}
           />
 
           {/* Queue Count */}
@@ -179,7 +216,11 @@ export const GlobalHeader: React.FC<GlobalHeaderProps> = ({ onMenuClick }) => {
               label={`${queueCount} Queued`}
               color="primary"
               size="small"
-              sx={{ fontWeight: 500 }}
+              sx={{
+                fontWeight: 500,
+                display: { xs: 'none', sm: 'inline-flex' },
+                flexShrink: 0,
+              }}
             />
           )}
 
@@ -189,7 +230,7 @@ export const GlobalHeader: React.FC<GlobalHeaderProps> = ({ onMenuClick }) => {
             edge="end"
             color="inherit"
             onClick={handleProfileMenuOpen}
-            sx={{ p: 0.5 }}
+            sx={{ p: 0.5, flexShrink: 0 }}
           >
             <Avatar sx={{ width: 32, height: 32, bgcolor: '#6366f1' }}>
               <AccountIcon />

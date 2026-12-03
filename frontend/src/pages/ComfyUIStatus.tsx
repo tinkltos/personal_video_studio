@@ -124,7 +124,7 @@ export default function ComfyUIStatus() {
 
   if (loading) {
     return (
-      <Container maxWidth="xl" style={{ padding: '2rem' }}>
+      <Container maxWidth={false} disableGutters>
         <Box display="flex" justifyContent="center" alignItems="center" minHeight="60vh">
           <CircularProgress size={48} />
         </Box>
@@ -134,7 +134,7 @@ export default function ComfyUIStatus() {
 
   if (error || !status || !status.server_info?.system) {
     return (
-      <Container maxWidth="lg" style={{ padding: '2rem' }}>
+      <Container maxWidth={false} disableGutters>
         <Alert severity="error" action={
           <IconButton onClick={loadStatus} size="small">
             <RefreshIcon />
@@ -149,7 +149,7 @@ export default function ComfyUIStatus() {
   const is_connected = status.connected ?? status.server_info?.devices?.length > 0;
 
   return (
-    <Container maxWidth="xl" style={{ padding: '2rem' }}>
+    <Container maxWidth={false} disableGutters>
       {/* Header */}
       <Box mb={4} display="flex" justifyContent="space-between" alignItems="center">
         <Box>

@@ -90,7 +90,7 @@ export default function Dashboard() {
 
   if (loading) {
     return (
-      <Container maxWidth="xl" style={{ padding: '2rem' }}>
+      <Container maxWidth={false} disableGutters>
         <Box display="flex" justifyContent="center" alignItems="center" minHeight="60vh">
           <CircularProgress size={48} />
         </Box>
@@ -100,7 +100,7 @@ export default function Dashboard() {
 
   if (error) {
     return (
-      <Container maxWidth="xl" style={{ padding: '2rem' }}>
+      <Container maxWidth={false} disableGutters>
         <Alert severity="error">{error}</Alert>
       </Container>
     );
@@ -137,7 +137,7 @@ export default function Dashboard() {
   };
 
   return (
-    <Container maxWidth="xl" style={{ padding: '2rem' }}>
+    <Container maxWidth={false} disableGutters>
       {/* Header */}
       <Box mb={4}>
         <Typography variant="h4" gutterBottom>

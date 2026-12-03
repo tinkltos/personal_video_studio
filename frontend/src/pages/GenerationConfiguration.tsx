@@ -168,7 +168,7 @@ export default function GenerationConfiguration() {
 
   if (loading) {
     return (
-      <Container maxWidth="xl" style={{ padding: '2rem' }}>
+      <Container maxWidth={false} disableGutters>
         <Box display="flex" justifyContent="center" alignItems="center" minHeight="60vh">
           <CircularProgress size={48} />
         </Box>
@@ -178,14 +178,14 @@ export default function GenerationConfiguration() {
 
   if (error) {
     return (
-      <Container maxWidth="xl" style={{ padding: '2rem' }}>
+      <Container maxWidth={false} disableGutters>
         <Alert severity="error">{error}</Alert>
       </Container>
     );
   }
 
   return (
-    <Container maxWidth="xl" style={{ padding: '2rem' }}>
+    <Container maxWidth={false} disableGutters>
       <Box mb={4}>
         <Typography variant="h4" gutterBottom>
           Generation Configuration

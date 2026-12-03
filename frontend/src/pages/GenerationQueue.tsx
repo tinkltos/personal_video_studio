@@ -114,7 +114,7 @@ export default function GenerationQueue() {
 
   if (loading) {
     return (
-      <Container maxWidth="xl" style={{ padding: '2rem' }}>
+      <Container maxWidth={false} disableGutters>
         <Box display="flex" justifyContent="center" alignItems="center" minHeight="60vh">
           <CircularProgress size={48} />
         </Box>
@@ -124,7 +124,7 @@ export default function GenerationQueue() {
 
   if (error) {
     return (
-      <Container maxWidth="xl" style={{ padding: '2rem' }}>
+      <Container maxWidth={false} disableGutters>
         <Alert severity="error">{error}</Alert>
       </Container>
     );
@@ -134,7 +134,7 @@ export default function GenerationQueue() {
   const totalJobs = jobs.length;
 
   return (
-    <Container maxWidth="xl" style={{ padding: '2rem' }}>
+    <Container maxWidth={false} disableGutters>
       {/* Header */}
       <Box mb={4} display="flex" justifyContent="space-between" alignItems="center">
         <Box>
