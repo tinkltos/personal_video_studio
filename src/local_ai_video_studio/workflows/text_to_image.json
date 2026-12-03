@@ -1,0 +1,33 @@
+{
+  "name": "Text to Image",
+  "description": "Generate images from text prompts",
+  "type": "image",
+  "input_mapping": {
+    "prompt": "text",
+    "seed": "number",
+    "width": "number",
+    "height": "number"
+  },
+  "nodes": {
+    "CLIPTextEncode": {
+      "type": "conditioning",
+      "inputs": {
+        "text": "prompt"
+      }
+    },
+    "KSampler": {
+      "type": "latents",
+      "inputs": {
+        "seed": "seed",
+        "width": "width",
+        "height": "height"
+      }
+    },
+    "VAEDecode": {
+      "type": "image",
+      "inputs": {
+        "samples": "KSampler"
+      }
+    }
+  }
+}
