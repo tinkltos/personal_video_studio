@@ -3,8 +3,6 @@ import { ThemeProvider, createTheme } from '@mui/material';
 import CssBaseline from '@mui/material/CssBaseline';
 import { ProjectContextProvider } from './context/ProjectContext';
 import { AppShell } from './components/layout/AppShell';
-import { GlobalHeader } from './components/header/GlobalHeader';
-import { Sidebar } from './components/navigation/Sidebar';
 import Dashboard from './pages/Dashboard';
 import Projects from './pages/Projects';
 import ReferenceVideos from './pages/ReferenceVideos';

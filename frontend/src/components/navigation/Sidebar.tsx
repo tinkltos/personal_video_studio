@@ -6,28 +6,14 @@ import {
   ListItemButton,
   ListItemIcon,
   ListItemText,
+  Typography,
   Tooltip,
+  Divider,
 } from '@mui/material';
-import {
-  Dashboard,
-  FolderOpen,
-  PlayCircleOutline,
-  Settings,
-  Menu as MenuIcon,
-} from '@mui/icons-material';
+import { Menu as MenuIcon } from '@mui/icons-material';
 import { useLocation, useNavigate } from 'react-router-dom';
-import { COLORS } from '../../theme';
-
-export type NavGroup = 'WORKSPACE' | 'PRODUCTION' | 'GENERATION' | 'SYSTEM';
-
-export const NAV_GROUPS: NavGroup[] = ['WORKSPACE', 'PRODUCTION', 'GENERATION', 'SYSTEM'];
-
-export const NAV_ITEMS: Record<NavGroup, { label: string; to: string; icon: React.ComponentType }> = {
-  WORKSPACE: { label: 'Workspace', to: '/dashboard', icon: Dashboard },
-  PRODUCTION: { label: 'Production', to: '/scenes', icon: FolderOpen },
-  GENERATION: { label: 'Generation', to: '/generation-queue', icon: PlayCircleOutline },
-  SYSTEM: { label: 'System', to: '/comfyui-status', icon: Settings },
-};
+import { COLORS, BORDER_RADIUS, TRANSITIONS } from '../../theme';
+import { NAV_GROUPS, ALL_NAV_ITEMS, NavItem } from '../../config/navigation';
 
 export interface SidebarProps {
   isCollapsed: boolean;
@@ -45,7 +31,9 @@ export const Sidebar: React.FC<SidebarProps> = ({
 
   const handleRouteClick = (path: string) => {
     navigate(path);
-    setIsCollapsed(false);
+    if (!isCollapsed) {
+      setIsCollapsed(true);
+    }
   };
 
   useEffect(() => {
@@ -53,83 +41,186 @@ export const Sidebar: React.FC<SidebarProps> = ({
     const updateCollapsedState = () => {
       if (!isCollapsed) {
         const path = location.pathname;
-        const navPath = NAV_ITEMS['WORKSPACE'].to;
+        const navPath = '/dashboard';
         if (path === navPath) {
           setIsCollapsed(false);
         }
       }
     };
     updateCollapsedState();
-  }, [isCollapsed, location.pathname, navigate]);
+  }, [isCollapsed, location.pathname, navigate, setIsCollapsed]);
+
+  const getGroupColor = (groupIndex: number): string => {
+    const colors = ['#6366f1', '#8b5cf6', '#a855f7', '#d946ef'];
+    return colors[groupIndex % colors.length];
+  };
 
   return (
-    <Container maxWidth="lg" sx={{ pt: 2, pb: 2 }}>
-      <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-        <Box>
-          <Tooltip title="Local AI Video Studio">
-            <MuiLink
-              component="div"
+    <Box sx={{ p: 2, height: '100%', display: 'flex', flexDirection: 'column' }}>
+      {/* App Logo/Title */}
+      <Box sx={{ mb: 3, px: isCollapsed ? 0 : 2 }}>
+        <Tooltip title="Local AI Video Studio">
+          <Box
+            sx={{
+              display: 'flex',
+              alignItems: 'center',
+              gap: 1,
+              cursor: 'pointer',
+              color: COLORS.neutral[700],
+              '&:hover': { color: COLORS.purple[600] },
+            }}
+          >
+            <Box
               sx={{
-                textDecoration: 'none',
-                color: COLORS.neutral[700],
-                '&:hover': { color: COLORS.purple[600] },
+                width: isCollapsed ? 32 : 40,
+                height: isCollapsed ? 32 : 40,
+                bgcolor: COLORS.purple[600],
+                borderRadius: BORDER_RADIUS.md,
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                color: '#fff',
+                fontSize: isCollapsed ? 18 : 22,
               }}
             >
-              <span sx={{ fontWeight: 600, fontSize: '1rem' }}>Local AI Video Studio</span>
-            </MuiLink>
-          </Tooltip>
-        </Box>
-        <Box sx={{ mr: 1 }}>
-          <Tooltip title="Toggle navigation">
-            <MenuIcon
-              fontSize="inherit"
-              sx={{ color: COLORS.neutral[500], cursor: 'pointer' }}
-              onClick={() => setIsCollapsed((prev) => !prev)}
-            />
-          </Tooltip>
-        </Box>
-      </Box>
-
-      <Box sx={{ mt: 2 }}>
-        <List component="nav" aria-label="Main navigation">
-          {NAV_GROUPS.map((group) => {
-            const item = NAV_ITEMS[group];
-            const isActive = currentPath === item.to;
-
-            return (
-              <ListItem
-                key={group}
-                button
-                component={MuiLink}
-                to={item.to}
-                selected={isActive}
+              🎬
+            </Box>
+            {!isCollapsed && (
+              <Typography
+                variant="h6"
                 sx={{
-                  my: 1,
-                  px: 2,
-                  borderRadius: BORDER_RADIUS.md,
-                  bgcolor: isActive ? COLORS.purple[50] : 'transparent',
-                  '& .MuiListItem-text': {
-                    color: isActive ? COLORS.purple[600] : COLORS.neutral[700],
-                  },
-                  '&:hover': {
-                    bgcolor: COLORS.neutral[100],
-                  },
+                  fontWeight: 600,
+                  fontSize: '1rem',
+                  lineHeight: 1.2,
                 }}
               >
-                <ListItemIcon sx={{ minWidth: 24, color: isActive ? COLORS.purple[600] : COLORS.neutral[500] }}>
-                  <item.icon />
-                </ListItemIcon>
-                <ListItemText primary={item.label} sx={{ color: isActive ? COLORS.purple[600] : COLORS.neutral[700] }} />
-                {isCollapsed && (
-                  <Tooltip title={item.label} sx={{ m: 1 }}>
-                    <span sx={{ fontSize: 0.75, color: COLORS.neutral[400] }}>&nbsp;</span>
+                Local AI Video Studio
+              </Typography>
+            )}
+          </Box>
+        </Tooltip>
+      </Box>
+
+      {/* Toggle Button */}
+      <Box sx={{ px: 2, mb: 2 }}>
+        <Tooltip title={isCollapsed ? 'Expand navigation' : 'Collapse navigation'}>
+          <MenuIcon
+            fontSize="small"
+            sx={{
+              color: COLORS.neutral[500],
+              cursor: 'pointer',
+              transform: isCollapsed ? 'rotate(180deg)' : 'rotate(0deg)',
+              transition: TRANSITIONS.standard,
+            }}
+            onClick={() => setIsCollapsed((prev) => !prev)}
+          />
+        </Tooltip>
+      </Box>
+
+      {/* Navigation Groups */}
+      <Box sx={{ flexGrow: 1, overflowY: 'auto' }}>
+        <List component="nav" aria-label="Main navigation" sx={{ pt: 0 }}>
+          {NAV_GROUPS.map((group, groupIndex) => (
+            <Box key={group.id} sx={{ mb: 2 }}>
+              {/* Group Label */}
+              {!isCollapsed && (
+                <Box sx={{ px: 2, mb: 1 }}>
+                  <Typography
+                    variant="caption"
+                    sx={{
+                      fontWeight: 600,
+                      color: COLORS.neutral[500],
+                      textTransform: 'uppercase',
+                      letterSpacing: 0.5,
+                      fontSize: '0.65rem',
+                    }}
+                  >
+                    {group.label}
+                  </Typography>
+                </Box>
+              )}
+
+              {/* Group Items */}
+              {group.items.map((item) => {
+                const isActive = location.pathname === item.path;
+                const groupColor = getGroupColor(groupIndex);
+
+                return (
+                  <Tooltip
+                    key={item.key}
+                    title={item.label}
+                    placement={isCollapsed ? 'right' : 'right'}
+                    arrow
+                  >
+                    <ListItem
+                      button
+                      onClick={() => handleRouteClick(item.path)}
+                      selected={isActive}
+                      sx={{
+                        my: 0.5,
+                        mx: 1,
+                        borderRadius: BORDER_RADIUS.sm,
+                        bgcolor: isActive ? `${groupColor}15` : 'transparent',
+                        borderLeft: isCollapsed
+                          ? `2px solid ${isActive ? groupColor : 'transparent'}`
+                          : 'none',
+                        transition: TRANSITIONS.short,
+                        '&:hover': {
+                          bgcolor: `${groupColor}10`,
+                        },
+                        '& .MuiListItemText-primary': {
+                          color: isActive ? groupColor : COLORS.neutral[700],
+                          fontWeight: isActive ? 600 : 400,
+                        },
+                        '& .MuiListItemIcon-root': {
+                          color: isActive ? groupColor : COLORS.neutral[500],
+                          minWidth: 32,
+                        },
+                      }}
+                    >
+                      <ListItemIcon sx={{ minWidth: 32, mr: isCollapsed ? 0 : 1 }}>
+                        <item.icon />
+                      </ListItemIcon>
+                      {!isCollapsed && (
+                        <ListItemText
+                          primary={item.label}
+                          primaryTypographyProps={{
+                            fontSize: '0.875rem',
+                          }}
+                        />
+                      )}
+                    </ListItem>
                   </Tooltip>
-                )}
-              </ListItem>
-            );
-          })}
+                );
+              })}
+
+              {/* Divider between groups (only when expanded) */}
+              {!isCollapsed && groupIndex < NAV_GROUPS.length - 1 && (
+                <Divider sx={{ my: 1.5, mx: 2 }} />
+              )}
+            </Box>
+          ))}
         </List>
       </Box>
-    </Container>
+
+      {/* Footer */}
+      <Box sx={{ pt: 2, px: 2, borderTop: `1px solid ${COLORS.neutral[200]}` }}>
+        <Tooltip title="v1.0.0">
+          <Typography
+            variant="caption"
+            sx={{
+              color: COLORS.neutral[400],
+              fontSize: '0.7rem',
+              display: 'flex',
+              alignItems: 'center',
+              gap: 0.5,
+            }}
+          >
+            Local AI Video Studio
+            {!isCollapsed && '• Minimal Studio'}
+          </Typography>
+        </Tooltip>
+      </Box>
+    </Box>
   );
 };

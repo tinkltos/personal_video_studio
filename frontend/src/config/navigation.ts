@@ -1,84 +1,84 @@
 /**
- * Shared Navigation Configuration
+ * Navigation Configuration
  * 
- * Centralized navigation structure with groups.
- * Icons for each navigation item.
- * Route mappings.
+ * Centralized navigation configuration with icons and groups
  */
 
-export type NavGroup = 'WORKSPACE' | 'PRODUCTION' | 'GENERATION' | 'SYSTEM';
+import {
+  Dashboard as DashboardIcon,
+  FolderOpen as FolderOpenIcon,
+  Person as PersonIcon,
+  VideoLibrary as VideoLibraryIcon,
+  PhotoLibrary as PhotoLibraryIcon,
+  Assignment as AssignmentIcon,
+  Queue as QueueIcon,
+  Settings as SettingsIcon,
+  Image as ImageIcon,
+  WbSunny as WbSunnyIcon,
+} from '@mui/icons-material';
 
-export const NavGroupLabels: Record<NavGroup, string> = {
-  WORKSPACE: 'Workspace',
-  PRODUCTION: 'Production',
-  GENERATION: 'Generation',
-  SYSTEM: 'System',
+export type NavItem = {
+  key: string;
+  label: string;
+  icon: React.ComponentType<{ sx?: any }>;
+  path: string;
+  groupId?: string;
 };
 
-export const NavItem = {
-  key: 'string',
-  label: 'string',
-  icon: 'React.ComponentType',
-  path: 'string',
-  group: NavGroup,
+export type NavGroup = {
+  id: string;
+  label: string;
+  items: NavItem[];
 };
 
-export const navigationItems: {
-  [key in NavGroup]: Array<{
-    key: string;
-    label: string;
-    icon: React.ComponentType<{ sx?: any }>;
-    path: string;
-  }>;
-} = {
-  WORKSPACE: [
-    { key: 'dashboard', label: 'Dashboard', icon: require('@mui/icons-material/Home').default, path: '/dashboard' },
-    { key: 'projects', label: 'Projects', icon: require('@mui/icons-material/Folders').default, path: '/projects' },
-  ],
-  PRODUCTION: [
-    { key: 'characters', label: 'Characters', icon: require('@mui/icons-material/Person').default, path: '/characters' },
-    { key: 'scenes', label: 'Scenes', icon: require('@mui/icons-material/Frame').default, path: '/scenes' },
-    { key: 'storyboard', label: 'Storyboard', icon: require('@mui/icons-material/Story').default, path: '/storyboard' },
-  ],
-  GENERATION: [
-    { key: 'generation-queue', label: 'Generation Queue', icon: require('@mui/icons-material/Queue').default, path: '/generation-queue' },
-    { key: 'generation-configuration', label: 'Generation Configuration', icon: require('@mui/icons-material/Settings').default, path: '/generation-configuration' },
-  ],
-  SYSTEM: [
-    { key: 'media-gallery', label: 'Media Gallery', icon: require('@mui/icons-material/Image').default, path: '/media-gallery' },
-    { key: 'reference-videos', label: 'Reference Videos', icon: require('@mui/icons-material/VideoLibrary').default, path: '/reference-videos' },
-    { key: 'comfyui-status', label: 'ComfyUI Status', icon: require('@mui/icons-material/Network').default, path: '/comfyui-status' },
-  ],
-};
-
-// Flatten all navigation items for easy iteration
-export const allNavItems = [
-  ...navigationItems.WORKSPACE,
-  ...navigationItems.PRODUCTION,
-  ...navigationItems.GENERATION,
-  ...navigationItems.SYSTEM,
+export const NAV_GROUPS: NavGroup[] = [
+  {
+    id: 'workspace',
+    label: 'Workspace',
+    items: [
+      { key: 'dashboard', label: 'Dashboard', icon: DashboardIcon, path: '/dashboard', groupId: 'workspace' },
+      { key: 'projects', label: 'Projects', icon: FolderOpenIcon, path: '/projects', groupId: 'workspace' },
+    ],
+  },
+  {
+    id: 'production',
+    label: 'Production',
+    items: [
+      { key: 'characters', label: 'Characters', icon: PersonIcon, path: '/characters', groupId: 'production' },
+      { key: 'reference-videos', label: 'Reference Videos', icon: VideoLibraryIcon, path: '/reference-videos', groupId: 'production' },
+      { key: 'scenes', label: 'Scenes', icon: AssignmentIcon, path: '/scenes', groupId: 'production' },
+      { key: 'storyboard', label: 'Storyboard', icon: PhotoLibraryIcon, path: '/storyboard', groupId: 'production' },
+    ],
+  },
+  {
+    id: 'generation',
+    label: 'Generation',
+    items: [
+      { key: 'generation-queue', label: 'Queue', icon: QueueIcon, path: '/generation-queue', groupId: 'generation' },
+      { key: 'generation-configuration', label: 'Configuration', icon: SettingsIcon, path: '/generation-configuration', groupId: 'generation' },
+      { key: 'media-gallery', label: 'Media Gallery', icon: ImageIcon, path: '/media-gallery', groupId: 'generation' },
+    ],
+  },
+  {
+    id: 'system',
+    label: 'System',
+    items: [
+      { key: 'comfyui-status', label: 'ComfyUI Status', icon: WbSunnyIcon, path: '/comfyui-status', groupId: 'system' },
+    ],
+  },
 ];
 
-// Export group definitions for grouping in UI
-export const navGroups = [
-  {
-    key: 'WORKSPACE' as NavGroup,
-    label: NavGroupLabels.WORKSPACE,
-    items: navigationItems.WORKSPACE,
-  },
-  {
-    key: 'PRODUCTION' as NavGroup,
-    label: NavGroupLabels.PRODUCTION,
-    items: navigationItems.PRODUCTION,
-  },
-  {
-    key: 'GENERATION' as NavGroup,
-    label: NavGroupLabels.GENERATION,
-    items: navigationItems.GENERATION,
-  },
-  {
-    key: 'SYSTEM' as NavGroup,
-    label: NavGroupLabels.SYSTEM,
-    items: navigationItems.SYSTEM,
-  },
-];
+// Flatten all nav items for easy lookup
+export const ALL_NAV_ITEMS: NavItem[] = NAV_GROUPS.flatMap((group) => group.items);
+
+// Get nav item by path
+export const getNavItemByPath = (path: string): NavItem | undefined => {
+  return ALL_NAV_ITEMS.find((item) => item.path === path);
+};
+
+// Get active group for a path
+export const getActiveGroupForPath = (path: string): NavGroup | undefined => {
+  return NAV_GROUPS.find((group) =>
+    group.items.some((item) => item.path === path)
+  );
+};
