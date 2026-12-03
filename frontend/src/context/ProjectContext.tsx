@@ -8,9 +8,9 @@
  */
 
 import * as React from 'react';
-import { useLocalStorage } from '../../hooks/useLocalStorage';
+import { useLocalStorage } from '../hooks/useLocalStorage';
 import { Project } from '../../types';
-import { api } from '../../api/client';
+import { api } from '../api/client';
 
 // Export types for external use
 export interface ProjectContextValue {
@@ -34,7 +34,7 @@ export const ProjectContext = React.createContext<ProjectContextValue>({
 export const ProjectContextProvider: React.FC<{ children: React.ReactNode }> = ({
   children,
 }) => {
-  const [currentProject, setCurrentProjectLocal] = useLocalStorage<Project | null>('current_project', null);
+  const [currentProject, setCurrentProjectLocal] = useLocalStorage<Project | null>('current_project', { defaultValue: null });
   const [projects, setProjects] = React.useState<Project[]>([]);
 
   const loadProjectFromStorage = (): void => {
