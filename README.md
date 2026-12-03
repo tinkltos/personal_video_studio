@@ -215,7 +215,16 @@ curl http://localhost:8000/api/health
 
 ---
 
-## Development
+## Recent Updates
+
+### December 3, 2026
+
+- ✅ Fixed MUI theme errors (`borderRadius` and `elevation`)
+- ✅ Resolved API client integration issues in `ProjectContext`
+- ✅ Improved sidebar navigation with grouped categories
+- ✅ Enhanced global header with project context and ComfyUI status
+- ✅ Fixed `useLocalStorage` hook call in `ProjectContext`
+- ✅ All console errors resolved, application running smoothly
 
 ### Running Tests
 
