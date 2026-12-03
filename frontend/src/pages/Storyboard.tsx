@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { useNavigate } from 'react-router-dom';
 import {
   Avatar,
   Box,
@@ -34,6 +35,7 @@ import { api } from '../api/client';
 import { Scene, Character, Project } from '../types';
 
 export default function Storyboard() {
+  const navigate = useNavigate();
   const [scenes, setScenes] = useState<Scene[]>([]);
   const [characters, setCharacters] = useState<Character[]>([]);
   const [loading, setLoading] = useState(true);
@@ -50,9 +52,16 @@ export default function Storyboard() {
   const [duration, setDuration] = useState('');
   const [selectedCharacters, setSelectedCharacters] = useState<number[]>([]);
 
+  // Scene deletion / navigation
+  const [deletingScene, setDeletingScene] = useState<Scene | null>(null);
+  const [deleting, setDeleting] = useState(false);
+
   useEffect(() => {
     loadData();
-  }, []);
+    // Re-fetch when the project changes. `loadData` resolves the project id
+    // locally, so the first render also fetches correctly.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [selectedProjectId]);
 
   const loadData = async () => {
     try {
@@ -63,16 +72,18 @@ export default function Storyboard() {
       const projectsData = await api.listProjects();
       setProjects(projectsData);
 
-      // If no projects selected, select first one
-      if (projectsData.length > 0 && selectedProjectId === null) {
-        setSelectedProjectId(projectsData[0].id);
+      // Resolve locally so the initial load does not query `null`.
+      let projectId = selectedProjectId;
+      if (projectId === null && projectsData.length > 0) {
+        projectId = projectsData[0].id;
+        setSelectedProjectId(projectId);
       }
 
       // Fetch scenes and characters for selected project
-      if (selectedProjectId !== null) {
+      if (projectId !== null) {
         const [scenesData, charactersData] = await Promise.all([
-          api.listScenes(selectedProjectId),
-          api.listCharacters(selectedProjectId),
+          api.listScenes(projectId),
+          api.listCharacters(projectId),
         ]);
 
         setScenes(scenesData);
@@ -113,12 +124,17 @@ export default function Storyboard() {
     }
   };
 
-  const handleDeleteScene = async () => {
+  const handleDeleteScene = async (scene: Scene) => {
     try {
-      // Note: Delete endpoint not implemented
-      loadData();
+      setDeleting(true);
+      await api.deleteScene(scene.id);
+      setScenes((current) => current.filter((item) => item.id !== scene.id));
     } catch (err) {
       console.error('Failed to delete scene:', err);
+      setError('Failed to delete scene');
+    } finally {
+      setDeleting(false);
+      setDeletingScene(null);
     }
   };
 
@@ -270,7 +286,11 @@ export default function Storyboard() {
                     <Button
                       size="small"
                       startIcon={<PersonOutline />}
-                      onClick={() => console.log('Generate scene:', scene.id)}
+                      onClick={() => {
+                        // Send the user to the generation form with this scene
+                        // pre-connected so parameters can be set there.
+                        navigate(`/generation-configuration?scene=${scene.id}&project=${scene.project_id}`);
+                      }}
                     >
                       Generate
                     </Button>
@@ -278,7 +298,7 @@ export default function Storyboard() {
                       size="small"
                       color="error"
                       startIcon={<Delete />}
-                      onClick={() => handleDeleteScene()}
+                      onClick={() => setDeletingScene(scene)}
                     >
                       Delete
                     </Button>
@@ -421,6 +441,29 @@ export default function Storyboard() {
           </Button>
           <Button onClick={handleCreateScene} variant="contained" disabled={creating}>
             {creating ? <CircularProgress size={20} /> : 'Create'}
+          </Button>
+        </DialogActions>
+      </Dialog>
+
+      {/* Delete Scene Confirmation */}
+      <Dialog open={deletingScene !== null} onClose={() => setDeletingScene(null)}>
+        <DialogTitle>Delete Scene</DialogTitle>
+        <DialogContent>
+          <DialogContentText>
+            Are you sure you want to delete "
+            {deletingScene?.name || `Scene ${deletingScene?.id}`}"?
+            This action cannot be undone.
+          </DialogContentText>
+        </DialogContent>
+        <DialogActions>
+          <Button onClick={() => setDeletingScene(null)}>Cancel</Button>
+          <Button
+            onClick={() => deletingScene && handleDeleteScene(deletingScene)}
+            variant="contained"
+            color="error"
+            disabled={deleting}
+          >
+            {deleting ? <CircularProgress size={20} /> : 'Delete'}
           </Button>
         </DialogActions>
       </Dialog>

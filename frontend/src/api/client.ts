@@ -1,5 +1,5 @@
 import axios from 'axios';
-import type { Project, Character, ReferenceVideo, Scene, MediaAsset, GenerationJob, Workflow, ComfyUIStatus } from '../types';
+import type { Project, Character, CharacterReference, ReferenceVideo, Scene, MediaAsset, GenerationJob, GenerationParams, Workflow, ComfyUIStatus } from '../types';
 
 const API_URL = import.meta.env.VITE_API_URL || 'http://localhost:8000/api';
 
@@ -86,8 +86,16 @@ export const api = {
     return response.data;
   },
 
-  updateCharacter: async (id: number, data: { name: string; description?: string; appearance?: Record<string, any>; visual_style?: Record<string, any> }) => {
-    const response = await apiClient.put<Character>(`/characters/${id}`, data);
+  updateCharacter: async (
+    id: number,
+    data: FormData | { name: string; description?: string; appearance?: Record<string, any>; visual_style?: Record<string, any> }
+  ) => {
+    // Send FormData as-is; plain objects are serialised as JSON for backwards
+    // compatibility with the backend's dual-content-type handling.
+    const isFormData = typeof FormData !== 'undefined' && data instanceof FormData;
+    const response = await apiClient.put<Character>(`/characters/${id}`, data, {
+      headers: isFormData ? { 'Content-Type': 'multipart/form-data' } : {},
+    });
     return response.data;
   },
 
@@ -98,6 +106,34 @@ export const api = {
 
   listAllCharacters: async () => {
     const response = await apiClient.get<Character[]>('/characters');
+    return response.data;
+  },
+
+  // Character reference photographs
+  addCharacterReferences: async (characterId: number, files: File[]) => {
+    const formData = new FormData();
+    // `reference_photos` is repeatable: multiple files under the same field
+    // name are stored as separate rows on the backend.
+    files.forEach((file) => formData.append('reference_photos', file));
+    const response = await apiClient.post<CharacterReference[]>(
+      `/characters/${characterId}/references`,
+      formData,
+      { headers: { 'Content-Type': 'multipart/form-data' } }
+    );
+    return response.data;
+  },
+
+  listCharacterReferences: async (characterId: number) => {
+    const response = await apiClient.get<CharacterReference[]>(
+      `/characters/${characterId}/references`
+    );
+    return response.data;
+  },
+
+  deleteCharacterReference: async (characterId: number, referenceId: number) => {
+    const response = await apiClient.delete(
+      `/characters/${characterId}/references/${referenceId}`
+    );
     return response.data;
   },
 
@@ -174,8 +210,26 @@ export const api = {
   },
 
   // Generation Jobs
-  createGenerationJob: async (data: { projectId: number; sceneId?: number; workflowId: string; prompt?: string }) => {
-    const response = await apiClient.post<GenerationJob>('/projects/' + data.projectId + '/generation-jobs', data);
+  createGenerationJob: async (data: GenerationParams) => {
+    const payload = {
+      project_id: data.projectId,
+      scene_id: data.sceneId,
+      workflow_id: data.workflowId,
+      prompt: data.prompt,
+      negative_prompt: data.negativePrompt,
+      character_id: data.characterId,
+      width: data.width,
+      height: data.height,
+      length: data.length,
+      fps: data.fps,
+      steps: data.steps,
+      cfg: data.cfg,
+      seed: data.seed,
+    };
+    const response = await apiClient.post<GenerationJob>(
+      `/projects/${data.projectId}/generation-jobs`,
+      payload
+    );
     return response.data;
   },
 
@@ -215,16 +269,6 @@ export const api = {
   getComfyUIStats: async () => {
     const response = await apiClient.get('/comfyui/stats');
     return response.data;
-  },
-
-  getSystemStats: async () => {
-    const response = await apiClient.get('/system_stats');
-    return response;
-  },
-
-  getGenerationQueue: async () => {
-    const response = await apiClient.get('/generation/queue');
-    return response;
   },
 
   triggerComfyUIGeneration: async (data: { projectId: number; sceneId?: number; workflowId: string; prompt?: string; seed?: number; width?: number; height?: number }) => {

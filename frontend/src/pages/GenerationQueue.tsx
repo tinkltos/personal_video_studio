@@ -18,7 +18,7 @@ import {
   PlayCircleOutline,
   Cancel,
   CheckCircle,
-  Error,
+  Error as ErrorIcon,
   PendingActions,
   Refresh,
   Visibility,
@@ -31,7 +31,7 @@ import { useNavigate } from 'react-router-dom';
 export default function GenerationQueue() {
   const navigate = useNavigate();
   const [jobs, setJobs] = useState<GenerationJob[]>([]);
-  const [loading, setLoading] = useState(true);
+  const [loading, setLoading] = useState<boolean>(true);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
@@ -51,8 +51,8 @@ export default function GenerationQueue() {
       if (!response.ok) {
         throw new Error('Failed to load jobs');
       }
-      const jobsResponse = await response.json();
-      setJobs(jobsResponse as any);
+      const jobsResponse = (await response.json()) as unknown[];
+      setJobs(jobsResponse as GenerationJob[]);
     } catch (err) {
       setError('Failed to load generation queue');
       console.error(err);
@@ -88,15 +88,15 @@ export default function GenerationQueue() {
   const getStatusIcon = (status: string) => {
     switch (status) {
       case 'completed':
-        return <CheckCircle style={{ color: '#4caf50' }} />;
+        return <CheckCircle sx={{ color: '#4caf50' }} />;
       case 'running':
         return <CircularProgress size={20} color="info" />;
       case 'failed':
-        return <Error style={{ color: '#f44336' }} />;
+        return <ErrorIcon sx={{ color: '#f44336' }} />;
       case 'cancelled':
-        return <PendingActions style={{ color: '#ff9800' }} />;
+        return <PendingActions sx={{ color: '#ff9800' }} />;
       default:
-        return <PendingActions style={{ color: '#9e9e9e' }} />;
+        return <PendingActions sx={{ color: '#9e9e9e' }} />;
     }
   };
 
@@ -303,7 +303,7 @@ export default function GenerationQueue() {
                     <Button
                       size="small"
                       startIcon={<Visibility />}
-                      onClick={() => console.log('View job details:', job.id)}
+                      onClick={() => console.error('View job details:', job.id)}
                     >
                       Details
                     </Button>
@@ -321,7 +321,7 @@ export default function GenerationQueue() {
                       size="small"
                       color="error"
                       startIcon={<Delete />}
-                      onClick={() => console.log('Delete job:', job.id)}
+                      onClick={() => console.error('Delete job:', job.id)}
                     >
                       Delete
                     </Button>

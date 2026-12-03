@@ -26,9 +26,11 @@ import {
   Delete,
   Refresh,
   PlayArrow,
+  Download as DownloadIcon,
 } from '@mui/icons-material';
 import { api } from '../api/client';
 import { ReferenceVideo, Project } from '../types';
+import { mediaUrl } from '../utils/media';
 
 export default function ReferenceVideos() {
   const [videos, setVideos] = useState<ReferenceVideo[]>([]);
@@ -42,27 +44,39 @@ export default function ReferenceVideos() {
   const [uploading, setUploading] = useState(false);
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
 
+  // Preview playback + delete confirmation
+  const [previewVideo, setPreviewVideo] = useState<ReferenceVideo | null>(null);
+  const [deletingVideo, setDeletingVideo] = useState<ReferenceVideo | null>(null);
+  const [deletingId, setDeletingId] = useState<number | null>(null);
+
   useEffect(() => {
     loadData();
-  }, []);
+    // Reload when the user switches project from the header selector.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [selectedProjectId]);
 
   const loadData = async () => {
     try {
       setLoading(true);
       setError(null);
 
-      // Fetch projects
+      // Fetch projects. If the URL/route says nothing, default to the first one
+      // so the videos below always have a project to query.
       const projectsData = await api.listProjects();
       setProjects(projectsData);
 
-      // If no projects selected, select first one
-      if (projectsData.length > 0 && selectedProjectId === null) {
-        setSelectedProjectId(projectsData[0].id);
+      let projectId = selectedProjectId;
+      if (projectId === null && projectsData.length > 0) {
+        projectId = projectsData[0].id;
+        setSelectedProjectId(projectId);
       }
 
-      // Fetch reference videos for selected project
-      if (selectedProjectId !== null) {
-        const videosData = await api.listReferenceVideos(selectedProjectId);
+      // Fetch reference videos for the resolved project. This must not depend on
+      // the `selectedProjectId` state captured by this closure — React state is
+      // not updated synchronously, so an initial load would otherwise query
+      // `null` and never fetch anything.
+      if (projectId !== null) {
+        const videosData = await api.listReferenceVideos(projectId);
         setVideos(videosData);
       }
     } catch (err) {
@@ -96,19 +110,30 @@ export default function ReferenceVideos() {
     }
   };
 
-  const handleDownload = async (video: ReferenceVideo) => {
+  const handleDownload = (video: ReferenceVideo) => {
+    // Reference videos are not media_assets, so the media download endpoint
+    // does not apply. The backend serves the stored file directly.
+    const link = document.createElement('a');
+    link.href = mediaUrl(video.file_path);
+    link.download = video.name || video.file_path.split('/').pop() || 'reference-video.mp4';
+    link.target = '_blank';
+    link.rel = 'noopener noreferrer';
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+  };
+
+  const handleDeleteVideo = async (video: ReferenceVideo) => {
+    setDeletingId(video.id);
     try {
-      const blob = await api.downloadMedia(selectedProjectId || 1);
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement('a');
-      a.href = url;
-      a.download = video.filename;
-      document.body.appendChild(a);
-      a.click();
-      document.body.removeChild(a);
-      URL.revokeObjectURL(url);
+      await api.deleteReferenceVideo(video.id);
+      setVideos((current) => current.filter((item) => item.id !== video.id));
     } catch (err) {
-      console.error('Download failed:', err);
+      console.error('Delete failed:', err);
+      setError('Failed to delete reference video');
+    } finally {
+      setDeletingId(null);
+      setDeletingVideo(null);
     }
   };
 
@@ -267,7 +292,7 @@ export default function ReferenceVideos() {
                 </CardMedia>
                 <CardContent sx={{ flex: 1 }}>
                   <Typography variant="h6" gutterBottom>
-                    {video.filename}
+                    {video.name || video.file_path.split('/').pop()}
                   </Typography>
 
                   {video.duration && (
@@ -293,7 +318,7 @@ export default function ReferenceVideos() {
                       <CardMedia
                         component="img"
                         image={`http://localhost:8000${video.thumbnail_path}`}
-                        alt={video.filename}
+                        alt={video.name || video.file_path}
                         sx={{ width: '100%', height: '100%', objectFit: 'cover' }}
                       />
                     </Box>
@@ -304,7 +329,7 @@ export default function ReferenceVideos() {
                   <Button
                     size="small"
                     startIcon={<PlayArrow />}
-                    onClick={() => handleDownload(video)}
+                    onClick={() => setPreviewVideo(video)}
                   >
                     Preview
                   </Button>
@@ -312,12 +337,10 @@ export default function ReferenceVideos() {
                     size="small"
                     color="error"
                     startIcon={<Delete />}
-                    onClick={() => {
-                      // Delete endpoint not implemented
-                      console.log('Delete video:', video.id);
-                    }}
+                    disabled={deletingId === video.id}
+                    onClick={() => setDeletingVideo(video)}
                   >
-                    Delete
+                    {deletingId === video.id ? 'Deleting…' : 'Delete'}
                   </Button>
                 </CardActions>
               </Card>
@@ -346,6 +369,57 @@ export default function ReferenceVideos() {
           </Grid>
         )}
       </Grid>
+
+      {/* Preview dialog — plays the stored video in the browser */}
+      <Dialog
+        open={previewVideo !== null}
+        onClose={() => setPreviewVideo(null)}
+        maxWidth="md"
+        fullWidth
+      >
+        <DialogTitle>
+          {previewVideo?.name || 'Reference video'}
+        </DialogTitle>
+        <DialogContent>
+          {previewVideo && (
+            <video
+              src={mediaUrl(previewVideo.file_path)}
+              controls
+              autoPlay
+              playsInline
+              style={{ width: '100%', maxHeight: '60vh', display: 'block' }}
+            />
+          )}
+        </DialogContent>
+        <DialogActions>
+          <Button onClick={() => previewVideo && handleDownload(previewVideo)} startIcon={<DownloadIcon />}>
+            Download
+          </Button>
+          <Button onClick={() => setPreviewVideo(null)}>Close</Button>
+        </DialogActions>
+      </Dialog>
+
+      {/* Delete confirmation */}
+      <Dialog open={deletingVideo !== null} onClose={() => setDeletingVideo(null)}>
+        <DialogTitle>Delete Reference Video</DialogTitle>
+        <DialogContent>
+          <DialogContentText>
+            Delete "{deletingVideo?.name || 'this video'}"? The file will be removed from disk and
+            this cannot be undone.
+          </DialogContentText>
+        </DialogContent>
+        <DialogActions>
+          <Button onClick={() => setDeletingVideo(null)}>Cancel</Button>
+          <Button
+            variant="contained"
+            color="error"
+            disabled={deletingId !== null}
+            onClick={() => deletingVideo && handleDeleteVideo(deletingVideo)}
+          >
+            {deletingId !== null ? <CircularProgress size={20} /> : 'Delete'}
+          </Button>
+        </DialogActions>
+      </Dialog>
     </Container>
   );
 }

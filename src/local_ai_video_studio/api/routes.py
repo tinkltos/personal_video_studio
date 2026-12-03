@@ -298,7 +298,12 @@ class ReferenceVideoCreate(BaseModel):
 class ReferenceVideoResponse(BaseModel):
     id: int
     project_id: int
-    filename: str
+    # `reference_videos` has no `filename` column; the original filename is kept
+    # in `name`. `filename` is accepted for backwards compatibility but is
+    # optional so valid rows are not rejected by validation.
+    filename: Optional[str] = None
+    name: Optional[str] = None
+    description: Optional[str] = None
     file_path: str
     thumbnail_path: Optional[str]
     duration: Optional[float]
@@ -1139,6 +1144,27 @@ async def delete_scene(scene_id: int):
 
 
 # Media asset routes
+@router.get("/media", response_model=List[MediaAssetResponse])
+async def list_media(project_id: Optional[int] = Query(default=None)):
+    """List media assets, newest first.
+
+    The Media Gallery needs a listing endpoint; previously it requested
+    ``/api/media`` which only existed as ``/media/{media_id}``, so the gallery
+    could never load anything. ``project_id`` optionally narrows the result.
+    """
+    async with get_db() as db:
+        if project_id is not None:
+            result = await db.execute(
+                text("SELECT * FROM media_assets WHERE project_id = :project_id ORDER BY created_at DESC"),
+                {"project_id": project_id},
+            )
+        else:
+            result = await db.execute(text("SELECT * FROM media_assets ORDER BY created_at DESC"))
+        rows = result.all()
+
+        return [MediaAssetResponse(**row._asdict()) for row in rows]
+
+
 @router.get("/media/{media_id}", response_model=MediaAssetResponse)
 async def get_media(media_id: int):
     """Get a media asset by ID"""

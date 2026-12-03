@@ -20,6 +20,39 @@ class MediaProcessorError(Exception):
     pass
 
 
+def _fraction_to_float(value: Any) -> float:
+    """Convert an ffprobe rational (e.g. ``"24/1"``, ``"30000/1001"``) to float.
+
+    ffmpeg/ffprobe report frame rates and durations as rational strings. Passing
+    those straight to ``float()`` raises ``ValueError``, which is why every
+    reference-video upload used to fail with "could not convert string to float".
+    """
+    if value is None:
+        return 0.0
+    if isinstance(value, (int, float)):
+        return float(value)
+
+    text = str(value).strip()
+    if not text:
+        return 0.0
+
+    try:
+        return float(text)
+    except ValueError:
+        pass
+
+    if "/" in text:
+        numerator, _, denominator = text.partition("/")
+        try:
+            num = float(numerator.strip())
+            den = float(denominator.strip())
+            return num / den if den != 0 else 0.0
+        except (ValueError, ZeroDivisionError):
+            return 0.0
+
+    return 0.0
+
+
 class MediaProcessor:
     """Processor for media files"""
 
@@ -66,10 +99,10 @@ class MediaProcessor:
 
             if video_stream:
                 return {
-                    "duration": float(data.get("format", {}).get("duration", 0)),
+                    "duration": _fraction_to_float(data.get("format", {}).get("duration", 0)),
                     "width": int(video_stream.get("width", 0)),
                     "height": int(video_stream.get("height", 0)),
-                    "fps": float(video_stream.get("r_frame_rate", "0/1")),
+                    "fps": _fraction_to_float(video_stream.get("r_frame_rate", "0/1")),
                     "codec": video_stream.get("codec_name"),
                     "bit_rate": video_stream.get("bit_rate"),
                 }

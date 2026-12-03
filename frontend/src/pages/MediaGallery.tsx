@@ -28,6 +28,7 @@ import {
 } from '@mui/icons-material';
 import { api } from '../api/client';
 import { MediaAsset } from '../types';
+import { mediaUrl } from '../utils/media';
 
 export default function MediaGallery() {
   const [media, setMedia] = useState<MediaAsset[]>([]);
@@ -43,11 +44,8 @@ export default function MediaGallery() {
     try {
       setLoading(true);
       setError(null);
-      console.log('Loading media...');
 
-      // Fetch media from first project for demo
       const mediaData = await api.listMedia();
-      console.log('Media data:', mediaData);
       setMedia(mediaData);
     } catch (err) {
       setError('Failed to load media gallery');
@@ -77,12 +75,21 @@ export default function MediaGallery() {
     setSelectedMedia(asset);
   };
 
-  const handleDelete = (assetId: number) => {
+  const [deleting, setDeleting] = useState<number | null>(null);
+
+  const handleDelete = async (assetId: number) => {
+    if (!window.confirm('Delete this media asset? This cannot be undone.')) return;
+
+    setDeleting(assetId);
     try {
-      // Note: Delete endpoint not implemented
-      console.log('Delete media:', assetId);
+      await api.deleteMedia(assetId);
+      setMedia((current) => current.filter((item) => item.id !== assetId));
+      if (selectedMedia?.id === assetId) setSelectedMedia(null);
     } catch (err) {
       console.error('Delete failed:', err);
+      setError('Failed to delete media asset');
+    } finally {
+      setDeleting(null);
     }
   };
 
@@ -180,9 +187,33 @@ export default function MediaGallery() {
                   {asset.file_type === 'image' && asset.thumbnail_path ? (
                     <CardMedia
                       component="img"
-                      image={`http://localhost:8000${asset.thumbnail_path}`}
+                      image={mediaUrl(asset.thumbnail_path)}
                       alt={asset.filename}
                       sx={{ width: '100%', height: '100%', objectFit: 'cover' }}
+                    />
+                  ) : asset.file_type === 'video' ? (
+                    <video
+                      src={mediaUrl(asset.file_path)}
+                      muted
+                      playsInline
+                      preload="metadata"
+                      style={{ width: '100%', height: '100%', objectFit: 'cover' }}
+                      onMouseOver={(e) => {
+                        try {
+                          const p = e.currentTarget.play();
+                          if (p && typeof p.catch === 'function') {
+                            // Browsers throw when autoplay is blocked; the poster
+                            // frame stays visible, so this is non-fatal.
+                            p.catch(() => undefined);
+                          }
+                        } catch {
+                          /* ignore */
+                        }
+                      }}
+                      onMouseOut={(e) => {
+                        e.currentTarget.pause();
+                        e.currentTarget.currentTime = 0;
+                      }}
                     />
                   ) : (
                     getMediaTypeIcon(asset.file_type)
@@ -238,8 +269,9 @@ export default function MediaGallery() {
                       e.stopPropagation();
                       handleDelete(asset.id);
                     }}
+                    disabled={deleting === asset.id}
                   >
-                    Delete
+                    {deleting === asset.id ? 'Deleting…' : 'Delete'}
                   </Button>
                 </CardActions>
               </Card>
@@ -301,17 +333,19 @@ export default function MediaGallery() {
             <Box
               sx={{
                 width: '100%',
-                height: '400px',
                 backgroundColor: '#1e1e1e',
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'center',
                 borderRadius: '4px',
+                overflow: 'hidden',
               }}
             >
-              <VideoLibrary style={{ fontSize: 64, color: '#424242' }} />
-              <Typography variant="body2" color="text-secondary" ml={2}>
-                Video preview not available
+              <video
+                src={mediaUrl(selectedMedia.file_path)}
+                controls
+                playsInline
+                style={{ width: '100%', maxHeight: '60vh', display: 'block' }}
+              />
+              <Typography variant="caption" color="text.secondary" sx={{ p: 1 }} display="block">
+                {selectedMedia.file_path}
               </Typography>
             </Box>
           ) : (

@@ -11,6 +11,19 @@ export interface Project {
   updated_at: string;
 }
 
+export interface CharacterReference {
+  id: number;
+  character_id: number;
+  filename: string;
+  file_path: string;
+  thumbnail_path: string | null;
+  width: number | null;
+  height: number | null;
+  is_primary: boolean;
+  position: number;
+  created_at: string;
+}
+
 export interface Character {
   id: number;
   project_id: number;
@@ -20,13 +33,17 @@ export interface Character {
   reference_image_path: string | null;
   character_sheet_path: string | null;
   visual_style: Record<string, any> | null;
+  traits: string | null;
+  reference_photos: CharacterReference[];
   created_at: string;
+  updated_at: string;
 }
 
 export interface ReferenceVideo {
   id: number;
   project_id: number;
-  filename: string;
+  name: string;
+  description: string | null;
   file_path: string;
   thumbnail_path: string | null;
   duration: number | null;
@@ -83,6 +100,11 @@ export interface GenerationJob {
   progress: number;
   error_message: string | null;
   comfyui_prompt_id: string | null;
+  input_data?: Record<string, any> | null;
+  output_path?: string | null;
+  file_path?: string | null;
+  started_at?: string | null;
+  completed_at?: string | null;
   created_at: string;
 }
 
@@ -107,6 +129,22 @@ export interface VideoInfo {
   fps: number;
   codec: string | null;
   bit_rate: string | null;
+}
+
+export interface GenerationParams {
+  projectId: number;
+  sceneId?: number;
+  workflowId: string;
+  prompt?: string;
+  negativePrompt?: string;
+  characterId?: number;
+  width?: number;
+  height?: number;
+  length?: number;
+  fps?: number;
+  steps?: number;
+  cfg?: number;
+  seed?: number;
 }
 
 export interface ApiResponse<T> {

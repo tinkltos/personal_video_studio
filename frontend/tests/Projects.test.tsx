@@ -3,56 +3,90 @@
  */
 
 import React from 'react';
-import { render, screen } from '@testing-library/react';
+import { render, screen, waitFor } from '@testing-library/react';
+import { BrowserRouter } from 'react-router-dom';
 import Projects from '../src/pages/Projects';
-import * as api from '../src/api/client';
+import { vi } from 'vitest';
 
-// Mock the API client
-jest.mock('../src/api/client');
+// Mock the API client properly for Vitest
+vi.mock('../src/api/client', () => ({
+  api: {
+    listProjects: vi.fn(),
+    createProject: vi.fn(),
+    updateProject: vi.fn(),
+    deleteProject: vi.fn(),
+  },
+}));
+
+// Import mocked api
+import { api } from '../src/api/client';
+
+// Wrapper component with BrowserRouter
+function Wrapper({ children }: { children: React.ReactNode }) {
+  return <BrowserRouter>{children}</BrowserRouter>;
+}
 
 describe('Projects', () => {
+  let mockListProjects: ReturnType<typeof vi.fn>;
+
   beforeEach(() => {
-    jest.clearAllMocks();
+    vi.clearAllMocks();
+    mockListProjects = vi.fn();
+    
+    // Setup mocks
+    (api.listProjects as ReturnType<typeof vi.fn>).mockImplementation(mockListProjects);
   });
 
   it('should render loading state', () => {
-    (api.listProjects as jest.Mock).mockResolvedValueOnce(
-      new Promise(() => {}) // Never resolves
+    mockListProjects.mockImplementation(
+      () => new Promise(() => {}) // Never resolves
     );
 
-    render(<Projects />);
+    render(<Projects />, { wrapper: Wrapper });
     expect(screen.getByRole('progressbar')).toBeInTheDocument();
   });
 
   it('should render error state when API fails', async () => {
-    (api.listProjects as jest.Mock).mockRejectedValueOnce(
+    mockListProjects.mockRejectedValue(
       new Error('Failed to load projects')
     );
 
-    render(<Projects />);
+    render(<Projects />, { wrapper: Wrapper });
 
     // Wait for data to load (should fail)
-    await screen.findByText(/Failed to load projects/);
+    await waitFor(() => {
+      expect(screen.getByText(/Failed to load projects/)).toBeInTheDocument();
+    });
   });
 
   it('should render projects list when data loads', async () => {
-    (api.listProjects as jest.Mock).mockResolvedValueOnce([
+    mockListProjects.mockResolvedValue([
       { id: 1, name: 'Project 1', description: 'Test project 1' },
       { id: 2, name: 'Project 2', description: 'Test project 2' },
     ]);
 
-    render(<Projects />);
+    render(<Projects />, { wrapper: Wrapper });
 
     // Wait for data to load
-    await screen.findByText('Dashboard'); // Wait for content to appear
+    await waitFor(() => {
+      expect(screen.getByText('Projects')).toBeInTheDocument();
+    });
 
     // Check projects are displayed
     expect(screen.getByText('Project 1')).toBeInTheDocument();
     expect(screen.getByText('Project 2')).toBeInTheDocument();
   });
 
-  it('should have New Project button', () => {
-    render(<Projects />);
+  it('should have New Project button', async () => {
+    mockListProjects.mockResolvedValue([
+      { id: 1, name: 'Project 1', description: 'Test project 1' },
+    ]);
+
+    render(<Projects />, { wrapper: Wrapper });
+
+    await waitFor(() => {
+      expect(screen.getByText('Projects')).toBeInTheDocument();
+    });
 
     const newProjectButton = screen.getByRole('button', {
       name: /new project/i,

@@ -3,332 +3,340 @@
  */
 
 import React from 'react';
-import { render, screen, userEvent } from '@testing-library/react';
+import { render, screen, waitFor, fireEvent } from '@testing-library/react';
+import { MemoryRouter } from 'react-router-dom';
 import GenerationConfiguration from '../src/pages/GenerationConfiguration';
-import * as api from '../src/api/client';
+import { vi } from 'vitest';
+import * as apiModule from '../src/api/client';
 
-// Mock the API client
-jest.mock('../src/api/client');
+// Mock the API client properly for Vitest
+vi.mock('../src/api/client', async (importOriginal) => {
+  const actual = await importOriginal();
+  return {
+    ...actual,
+    api: {
+      ...actual.api,
+      listProjects: vi.fn(),
+      listCharacters: vi.fn(),
+      listScenes: vi.fn(),
+      listWorkflows: vi.fn(),
+      createGenerationJob: vi.fn(),
+    },
+  };
+});
+
+// Import mocked api
+import { api } from '../src/api/client';
+
+const renderWithRouter = (ui: React.ReactElement, initialEntries?: string[]) =>
+  render(
+    <MemoryRouter initialEntries={initialEntries}>{ui}</MemoryRouter>
+  );
+
+const PROJECTS = [
+  { id: 1, name: 'Project 1', description: 'Test project' },
+  { id: 2, name: 'Project 2', description: 'Another project' },
+];
 
 describe('GenerationConfiguration', () => {
   beforeEach(() => {
-    jest.clearAllMocks();
+    vi.clearAllMocks();
+    (api.listProjects as ReturnType<typeof vi.fn>).mockResolvedValue(PROJECTS);
+    (api.listCharacters as ReturnType<typeof vi.fn>).mockResolvedValue([]);
+    (api.listScenes as ReturnType<typeof vi.fn>).mockResolvedValue([]);
+    (api.listWorkflows as ReturnType<typeof vi.fn>).mockResolvedValue([]);
   });
 
   it('should render loading state', () => {
-    (api.listProjects as jest.Mock).mockResolvedValueOnce(
-      new Promise(() => {}) // Never resolves
+    (api.listProjects as ReturnType<typeof vi.fn>).mockImplementation(
+      () => new Promise(() => {}) // Never resolves
     );
 
-    render(<GenerationConfiguration />);
+    renderWithRouter(<GenerationConfiguration />);
     expect(screen.getByRole('progressbar')).toBeInTheDocument();
   });
 
   it('should render error state when API fails', async () => {
-    (api.listProjects as jest.Mock).mockRejectedValueOnce(
+    (api.listProjects as ReturnType<typeof vi.fn>).mockRejectedValue(
       new Error('Failed to load projects')
     );
 
-    render(<GenerationConfiguration />);
+    renderWithRouter(<GenerationConfiguration />);
 
-    // Wait for data to load (should fail)
-    await screen.findByText(/Failed to load projects/);
+    await waitFor(() => {
+      expect(screen.getByText(/Failed to load projects/)).toBeInTheDocument();
+    });
   });
 
   it('should render generation configuration when projects load', async () => {
-    (api.listProjects as jest.Mock).mockResolvedValueOnce([
-      { id: 1, name: 'Project 1', description: 'Test project' },
-      { id: 2, name: 'Project 2', description: 'Another project' },
-    ]);
+    renderWithRouter(<GenerationConfiguration />);
 
-    render(<GenerationConfiguration />);
-
-    // Wait for data to load
-    await screen.findByText('Generation Configuration');
-
-    // Check projects are displayed in grid
-    expect(screen.getByText('Project 1')).toBeInTheDocument();
-    expect(screen.getByText('Project 2')).toBeInTheDocument();
-  });
-
-  it('should select a project from the grid', async () => {
-    (api.listProjects as jest.Mock).mockResolvedValueOnce([
-      { id: 1, name: 'Project 1', description: 'Test project' },
-    ]);
-
-    render(<GenerationConfiguration />);
-
-    await screen.findByText('Generation Configuration');
-
-    // Click on the project to select it
-    const projectItem = screen.getByText('Project 1');
-    await userEvent.click(projectItem);
-
-    // The selected project state should be set
-    // We can verify by checking the form appears
-    expect(screen.getByText('Create Generation Job')).toBeInTheDocument();
-  });
-
-  it('should display prompt input field', async () => {
-    (api.listProjects as jest.Mock).mockResolvedValueOnce([
-      { id: 1, name: 'Project 1', description: 'Test project' },
-    ]);
-
-    render(<GenerationConfiguration />);
-
-    await screen.findByText('Generation Configuration');
-
-    // Prompt text field should be present
-    const promptInput = screen.getByRole('textbox', {
-      name: /prompt/i,
+    await waitFor(() => {
+      expect(screen.getByText('Generation Configuration')).toBeInTheDocument();
     });
-    expect(promptInput).toBeInTheDocument();
-    expect(promptInput).toHaveAttribute('placeholder', 'Enter generation prompt...');
+
+    // The project select shows the first project.
+    expect(screen.getByText('Project 1')).toBeInTheDocument();
+  });
+
+  it('should let the project be changed', async () => {
+    renderWithRouter(<GenerationConfiguration />);
+
+    await waitFor(() => {
+      expect(screen.getByText('Generation Configuration')).toBeInTheDocument();
+    });
+
+    // MUI Selects don't expose an accessible name via label association alone;
+    // query by the rendered display value then open the listbox.
+    const projectSelect = screen
+      .getAllByRole('combobox')
+      .find((node) => node.textContent === 'Project 1') as HTMLElement;
+    expect(projectSelect).toBeDefined();
+
+    fireEvent.mouseDown(projectSelect);
+
+    await waitFor(() => {
+      expect(screen.getByRole('option', { name: 'Project 2' })).toBeInTheDocument();
+    });
+
+    fireEvent.click(screen.getByRole('option', { name: 'Project 2' }));
+
+    await waitFor(() => {
+      expect(api.listCharacters).toHaveBeenCalledWith(2);
+    });
+  });
+
+  it('should display prompt and negative prompt fields with parameters', async () => {
+    renderWithRouter(<GenerationConfiguration />);
+
+    await waitFor(() => {
+      expect(screen.getByText('Generation Configuration')).toBeInTheDocument();
+    });
+
+    const prompt = screen.getByRole('textbox', { name: /^Prompt/i });
+    expect(prompt).toBeInTheDocument();
+
+    expect(
+      screen.getByRole('textbox', { name: /Negative prompt/i })
+    ).toBeInTheDocument();
+
+    // Generation parameters are all exposed.
+    for (const label of ['Width', 'Height', 'Length (frames)', 'FPS', 'Steps', 'CFG']) {
+      expect(screen.getByLabelText(label)).toBeInTheDocument();
+    }
   });
 
   it('should update prompt input on change', async () => {
-    (api.listProjects as jest.Mock).mockResolvedValueOnce([
-      { id: 1, name: 'Project 1', description: 'Test project' },
-    ]);
+    renderWithRouter(<GenerationConfiguration />);
 
-    render(<GenerationConfiguration />);
-
-    await screen.findByText('Generation Configuration');
-
-    const promptInput = screen.getByRole('textbox', {
-      name: /prompt/i,
+    await waitFor(() => {
+      expect(screen.getByText('Generation Configuration')).toBeInTheDocument();
     });
 
-    await userEvent.type(promptInput, 'A beautiful sunset over the mountains');
+    const promptInput = screen.getByRole('textbox', { name: /^Prompt/i });
+    fireEvent.change(promptInput, { target: { value: 'A person walking' } });
 
-    // State should be updated
-    expect(screen.getByRole('textbox', {
-      name: /prompt/i,
-    })).toHaveValue('A beautiful sunset over the mountains');
+    expect(promptInput).toHaveValue('A person walking');
   });
 
-  it('should display workflow selector', async () => {
-    (api.listProjects as jest.Mock).mockResolvedValueOnce([
-      { id: 1, name: 'Project 1', description: 'Test project' },
-    ]);
+  it('should display the workflow selector defaulted to the Wan workflow', async () => {
+    renderWithRouter(<GenerationConfiguration />);
 
-    render(<GenerationConfiguration />);
-
-    await screen.findByText('Generation Configuration');
-
-    // Workflow select should be present
-    const workflowSelect = screen.getByRole('select', {
-      name: /workflow/i,
+    await waitFor(() => {
+      expect(screen.getByText('Generation Configuration')).toBeInTheDocument();
     });
-    expect(workflowSelect).toBeInTheDocument();
 
-    // Should have default option
-    expect(workflowSelect).toHaveOption('');
-    expect(workflowSelect).toHaveOption('Default workflow for Project 1');
+    const workflowSelect = screen
+      .getAllByRole('combobox')
+      .find((node) => node.textContent?.includes('Wan 2.2 TI2V-5B')) as HTMLElement;
+    expect(workflowSelect).toBeDefined();
   });
 
-  it('should enable Create Generation button when project and prompt are provided', async () => {
-    (api.listProjects as jest.Mock).mockResolvedValueOnce([
-      { id: 1, name: 'Project 1', description: 'Test project' },
-    ]);
+  it('should enable Submit Generation when a prompt is provided', async () => {
+    renderWithRouter(<GenerationConfiguration />);
 
-    render(<GenerationConfiguration />);
-
-    await screen.findByText('Generation Configuration');
-
-    // Select a project
-    const projectItem = screen.getByText('Project 1');
-    await userEvent.click(projectItem);
-
-    // Prompt input should now be enabled
-    const promptInput = screen.getByRole('textbox', {
-      name: /prompt/i,
+    await waitFor(() => {
+      expect(screen.getByText('Generation Configuration')).toBeInTheDocument();
     });
 
-    // Type a prompt
-    await userEvent.type(promptInput, 'Test prompt');
+    const submitButton = screen.getByRole('button', { name: /Submit Generation/i });
 
-    // Create Generation button should be enabled
-    const createButton = screen.getByRole('button', {
-      name: /create generation/i,
-    });
-    expect(createButton).toBeEnabled();
+    // Disabled without a prompt.
+    expect(submitButton).toBeDisabled();
+
+    const promptInput = screen.getByRole('textbox', { name: /^Prompt/i });
+    fireEvent.change(promptInput, { target: { value: 'Test prompt' } });
+
+    expect(submitButton).toBeEnabled();
   });
 
-  it('should disable Create Generation button when no project selected', async () => {
-    (api.listProjects as jest.Mock).mockResolvedValueOnce([
-      { id: 1, name: 'Project 1', description: 'Test project' },
+  it('should submit a job with the character, parameters and prompt', async () => {
+    (api.listCharacters as ReturnType<typeof vi.fn>).mockResolvedValue([
+      {
+        id: 7,
+        project_id: 1,
+        name: 'Hero',
+        description: null,
+        appearance: null,
+        reference_image_path: null,
+        character_sheet_path: null,
+        visual_style: null,
+        traits: null,
+        reference_photos: [
+          {
+            id: 1,
+            character_id: 7,
+            filename: 'hero.png',
+            file_path: 'media/uploads/characters/hero.png',
+            thumbnail_path: null,
+            width: 512,
+            height: 512,
+            is_primary: true,
+            position: 0,
+            created_at: '2026-01-01T00:00:00Z',
+          },
+        ],
+        created_at: '2026-01-01T00:00:00Z',
+        updated_at: '2026-01-01T00:00:00Z',
+      },
     ]);
-
-    render(<GenerationConfiguration />);
-
-    await screen.findByText('Generation Configuration');
-
-    // Create Generation button should be disabled when no project selected
-    const createButton = screen.getByRole('button', {
-      name: /create generation/i,
-    });
-    expect(createButton).toBeDisabled();
-  });
-
-  it('should handle Create Generation button click - success', async () => {
-    // Mock createGenerationJob to resolve successfully
-    (api.createGenerationJob as jest.Mock).mockResolvedValueOnce({
-      id: 1,
-      projectId: 1,
-      workflowId: '',
+    (api.createGenerationJob as ReturnType<typeof vi.fn>).mockResolvedValue({
+      id: 42,
+      project_id: 1,
+      scene_id: null,
+      workflow_id: 'wan22_ti2v',
       prompt: 'Test prompt',
-      status: 'queued',
+      status: 'running',
+      progress: 0,
+      error_message: null,
+      comfyui_prompt_id: 'abc-123',
+      created_at: '2026-01-01T00:00:00Z',
     });
-    (api.listProjects as jest.Mock).mockResolvedValueOnce([
-      { id: 1, name: 'Project 1', description: 'Test project' },
-    ]);
 
-    render(<GenerationConfiguration />);
+    renderWithRouter(<GenerationConfiguration />);
 
-    await screen.findByText('Generation Configuration');
-
-    // Select a project
-    const projectItem = screen.getByText('Project 1');
-    await userEvent.click(projectItem);
-
-    // Type a prompt
-    const promptInput = screen.getByRole('textbox', {
-      name: /prompt/i,
+    await waitFor(() => {
+      expect(screen.getByText('Hero')).toBeInTheDocument();
     });
-    await userEvent.type(promptInput, 'Test prompt');
 
-    // Click Create Generation button
-    const createButton = screen.getByRole('button', {
-      name: /create generation/i,
+    // Select the character.
+    fireEvent.click(screen.getByText('Hero'));
+
+    const promptInput = screen.getByRole('textbox', { name: /^Prompt/i });
+    fireEvent.change(promptInput, { target: { value: 'Test prompt' } });
+
+    fireEvent.click(screen.getByRole('button', { name: /Submit Generation/i }));
+
+    await waitFor(() => {
+      expect(api.createGenerationJob).toHaveBeenCalledTimes(1);
     });
-    await userEvent.click(createButton);
 
-    // Wait for success state - should show success alert
-    await screen.findByText('Generation job created successfully!');
+    const payload = (api.createGenerationJob as ReturnType<typeof vi.fn>).mock.calls[0][0];
+    expect(payload).toMatchObject({
+      projectId: 1,
+      workflowId: 'wan22_ti2v',
+      prompt: 'Test prompt',
+      characterId: 7,
+      width: 704,
+      height: 384,
+      length: 49,
+    });
 
-    // Form should be reset
-    expect(screen.getByRole('textbox', {
-      name: /prompt/i,
-    })).toHaveValue('');
-
-    // Dialog should show success state
-    expect(screen.getByRole('alert', {
-      severity: 'success',
-    })).toBeInTheDocument();
+    // The success banner and the snackbar both carry the text; assert on the Alert
+    // banner specifically so the toast's transient text can't satisfy this.
+    await waitFor(() => {
+      expect(
+        screen
+          .getAllByRole('alert')
+          .some((node) => node.textContent?.includes('Generation job #42 submitted'))
+      ).toBe(true);
+    });
   });
 
-  it('should handle Create Generation button click - error', async () => {
-    // Mock createGenerationJob to reject
-    (api.createGenerationJob as jest.Mock).mockRejectedValueOnce(
+  it('should show an error alert when submission fails', async () => {
+    (api.createGenerationJob as ReturnType<typeof vi.fn>).mockRejectedValue(
       new Error('Failed to create generation job')
     );
-    (api.listProjects as jest.Mock).mockResolvedValueOnce([
-      { id: 1, name: 'Project 1', description: 'Test project' },
-    ]);
 
-    render(<GenerationConfiguration />);
+    renderWithRouter(<GenerationConfiguration />);
 
-    await screen.findByText('Generation Configuration');
-
-    // Select a project
-    const projectItem = screen.getByText('Project 1');
-    await userEvent.click(projectItem);
-
-    // Type a prompt
-    const promptInput = screen.getByRole('textbox', {
-      name: /prompt/i,
+    await waitFor(() => {
+      expect(screen.getByText('Generation Configuration')).toBeInTheDocument();
     });
-    await userEvent.type(promptInput, 'Test prompt');
 
-    // Click Create Generation button
-    const createButton = screen.getByRole('button', {
-      name: /create generation/i,
+    fireEvent.change(screen.getByRole('textbox', { name: /^Prompt/i }), {
+      target: { value: 'Test prompt' },
     });
-    await userEvent.click(createButton);
+    fireEvent.click(screen.getByRole('button', { name: /Submit Generation/i }));
 
-    // Wait for error state
-    await screen.findByText('Failed to create generation job. Please try again.');
+    await waitFor(() => {
+      expect(screen.getByText(/Failed to create generation job/i)).toBeInTheDocument();
+    });
 
-    // Error alert should be displayed
-    expect(screen.getByRole('alert', {
-      severity: 'error',
-    })).toBeInTheDocument();
+    // The submission error is a severity=error Alert.
+    const alerts = screen.getAllByRole('alert');
+    expect(
+      alerts.some((node) =>
+        node.textContent?.includes('Failed to create generation job')
+      )
+    ).toBe(true);
   });
 
-  it('should handle empty prompt - no action', async () => {
-    (api.listProjects as jest.Mock).mockResolvedValueOnce([
-      { id: 1, name: 'Project 1', description: 'Test project' },
-    ]);
+  it('should not submit when the prompt is empty', async () => {
+    renderWithRouter(<GenerationConfiguration />);
 
-    render(<GenerationConfiguration />);
-
-    await screen.findByText('Generation Configuration');
-
-    // Select a project
-    const projectItem = screen.getByText('Project 1');
-    await userEvent.click(projectItem);
-
-    // Click Create without entering a prompt - should do nothing
-    const createButton = screen.getByRole('button', {
-      name: /create generation/i,
+    await waitFor(() => {
+      expect(screen.getByText('Generation Configuration')).toBeInTheDocument();
     });
-    await userEvent.click(createButton);
 
-    // Should remain on the form (not navigate away)
+    const submitButton = screen.getByRole('button', { name: /Submit Generation/i });
+    expect(submitButton).toBeDisabled();
+
+    fireEvent.click(submitButton);
+    expect(api.createGenerationJob).not.toHaveBeenCalled();
     expect(screen.getByText('Generation Configuration')).toBeInTheDocument();
   });
 
-  it('should display success state with Create Another and Go Back buttons', async () => {
-    // Mock createGenerationJob to resolve successfully
-    (api.createGenerationJob as jest.Mock).mockResolvedValueOnce({
-      id: 1,
-      projectId: 1,
-      workflowId: '',
-      prompt: 'Test prompt',
-      status: 'queued',
-    });
-    (api.listProjects as jest.Mock).mockResolvedValueOnce([
-      { id: 1, name: 'Project 1', description: 'Test project' },
+  it('should warn when the selected character has no reference photos', async () => {
+    (api.listCharacters as ReturnType<typeof vi.fn>).mockResolvedValue([
+      {
+        id: 9,
+        project_id: 1,
+        name: 'NoRefs',
+        description: null,
+        appearance: null,
+        reference_image_path: null,
+        character_sheet_path: null,
+        visual_style: null,
+        traits: null,
+        reference_photos: [],
+        created_at: '2026-01-01T00:00:00Z',
+        updated_at: '2026-01-01T00:00:00Z',
+      },
     ]);
 
-    render(<GenerationConfiguration />);
+    renderWithRouter(<GenerationConfiguration />);
 
-    await screen.findByText('Generation Configuration');
-
-    // Select a project
-    const projectItem = screen.getByText('Project 1');
-    await userEvent.click(projectItem);
-
-    // Type a prompt
-    const promptInput = screen.getByRole('textbox', {
-      name: /prompt/i,
+    await waitFor(() => {
+      expect(screen.getByText('NoRefs')).toBeInTheDocument();
     });
-    await userEvent.type(promptInput, 'Test prompt');
 
-    // Click Create Generation button
-    const createButton = screen.getByRole('button', {
-      name: /create generation/i,
+    fireEvent.click(screen.getByText('NoRefs'));
+
+    await waitFor(() => {
+      expect(screen.getByText(/no reference photos/i)).toBeInTheDocument();
     });
-    await userEvent.click(createButton);
+  });
 
-    // Wait for success state
-    await screen.findByText('Generation job created successfully!');
+  it('should apply a project deep-linked from the Storyboard', async () => {
+    renderWithRouter(
+      <GenerationConfiguration />,
+      ['/generation-configuration?project=2&scene=5']
+    );
 
-    // Click Create Another button
-    const createAnotherButton = screen.getByRole('button', {
-      name: /create another/i,
+    await waitFor(() => {
+      expect(api.listCharacters).toHaveBeenCalledWith(2);
+      expect(api.listScenes).toHaveBeenCalledWith(2);
     });
-    await userEvent.click(createAnotherButton);
-
-    // Should be back on the configuration form
-    expect(screen.getByText('Generation Configuration')).toBeInTheDocument();
-
-    // Type another prompt and click Create Again
-    await userEvent.type(promptInput, 'Another test prompt');
-    await userEvent.click(createButton);
-
-    // Wait for success again
-    await screen.findByText('Generation job created successfully!');
   });
 });

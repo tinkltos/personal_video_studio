@@ -11,11 +11,14 @@ export default defineConfig({
         target: 'http://localhost:8000',
         changeOrigin: true,
       },
-      '/media': {
-        target: 'http://localhost:8000',
-        changeOrigin: true,
-        rewrite: (path) => path.replace(/^\/media/, '/api/media'),
-      },
+      // NOTE: no '/media' proxy rule here. `mediaUrl()` in src/utils/media.ts
+      // resolves stored paths directly against the API origin
+      // (VITE_API_ORIGIN / http://localhost:8000), which already serves
+      // `/media` and `/uploads` as StaticFiles mounts. Proxying '/media' here
+      // was redundant, and because Vite matches proxy contexts as a plain
+      // string prefix, '/media-gallery' matched it too: the SPA route was
+      // rewritten to `/api/media-gallery` and received a backend JSON 404
+      // instead of the React app.
       '/uploads': {
         target: 'http://localhost:8000',
         changeOrigin: true,
