@@ -43,11 +43,8 @@ export const ProjectContextProvider: React.FC<{ children: React.ReactNode }> = (
 
   const fetchProjects = async (): Promise<void> => {
     try {
-      const response = await api.get('/projects');
-      if (response.ok) {
-        const data = await response.json();
-        setProjects(data);
-      }
+      const data = await api.listProjects();
+      setProjects(data);
     } catch (error) {
       console.error('Failed to fetch projects:', error);
     }
