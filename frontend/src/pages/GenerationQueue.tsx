@@ -51,8 +51,8 @@ export default function GenerationQueue() {
       if (!response.ok) {
         throw new Error('Failed to load jobs');
       }
-      const jobsData = await response.json();
-      setJobs(jobsData);
+      const jobsResponse = await response.json();
+      setJobs(jobsResponse as any);
     } catch (err) {
       setError('Failed to load generation queue');
       console.error(err);
