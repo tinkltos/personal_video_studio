@@ -64,3 +64,19 @@ code.block {
   background: var(--primary-light);
   color: white;
 }
+
+/* Character card selection styling */
+.character-card {
+  border: 1px solid #555;
+  background-color: transparent;
+  transition: border-color 0.2s, background-color 0.2s;
+}
+
+.character-card.selected {
+  border: 1px solid #6200ea;
+  background-color: #3700ea20;
+}
+
+.character-card:hover {
+  border-color: #6200ea;
+}

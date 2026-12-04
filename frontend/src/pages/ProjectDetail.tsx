@@ -19,10 +19,12 @@ import {
 import { api } from '../api/client';
 import { Project, Character } from '../types';
 import { useParams, useNavigate } from 'react-router-dom';
+import { useProject } from '../context/ProjectContext';
 
 export default function ProjectDetail() {
   const { projectId } = useParams<{ projectId: string }>();
   const navigate = useNavigate();
+  const { setCurrentProject } = useProject();
   const [project, setProject] = useState<Project | null>(null);
   const [characters, setCharacters] = useState<Character[]>([]);
   const [loading, setLoading] = useState(true);
@@ -39,6 +41,7 @@ export default function ProjectDetail() {
       // Fetch project details
       const projectData = await api.getProject(Number(projectId));
       setProject(projectData);
+      setCurrentProject(projectData);
 
       // Fetch characters for this project
       const charactersData = await api.listCharacters(Number(projectId));

@@ -1,7 +1,8 @@
 import axios from 'axios';
 import type { Project, Character, CharacterReference, ReferenceVideo, Scene, MediaAsset, GenerationJob, GenerationParams, Workflow, ComfyUIStatus } from '../types';
 
-const API_URL = import.meta.env.VITE_API_URL || 'http://localhost:8000/api';
+// Use relative path to go through Vite proxy (/api -> http://localhost:8000)
+const API_URL = import.meta.env.VITE_API_URL || '/api';
 
 const apiClient = axios.create({
   baseURL: API_URL,

@@ -26,6 +26,7 @@ import { PlayArrow, ExpandMore as ExpandMoreIcon } from '@mui/icons-material';
 import { api } from '../api/client';
 import { Project, Character, Scene, Workflow } from '../types';
 import { imageUrl } from '../utils/media';
+import { useProject } from '../context/ProjectContext';
 
 /**
  * Defaults mirror the Wan 2.2 TI2V-5B builder (DEFAULT_WIDTH/DEFAULT_HEIGHT).
@@ -85,6 +86,7 @@ const SCHEDULERS = [
 
 export default function GenerationConfiguration() {
   const [searchParams] = useSearchParams();
+  const { currentProject, setCurrentProject } = useProject();
   const [projects, setProjects] = useState<Project[]>([]);
   const [characters, setCharacters] = useState<Character[]>([]);
   const [scenes, setScenes] = useState<Scene[]>([]);
@@ -92,7 +94,7 @@ export default function GenerationConfiguration() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
-  const [selectedProjectId, setSelectedProjectId] = useState<number | null>(null);
+  const [selectedProjectId, setSelectedProjectId] = useState<number | null>(currentProject?.id ?? null);
   const [selectedWorkflow, setSelectedWorkflow] = useState<string>(WAN_WORKFLOW_ID);
   const [selectedCharacterId, setSelectedCharacterId] = useState<number | null>(null);
   const [selectedSceneId, setSelectedSceneId] = useState<number | null>(null);
@@ -130,6 +132,13 @@ export default function GenerationConfiguration() {
     if (selectedProjectId !== null) loadProjectData(selectedProjectId);
   }, [selectedProjectId]);
 
+  // Sync with ProjectContext
+  useEffect(() => {
+    if (currentProject && currentProject.id !== selectedProjectId) {
+      setSelectedProjectId(currentProject.id);
+    }
+  }, [currentProject?.id]);
+
   const loadInitial = async () => {
     try {
       setLoading(true);
@@ -145,10 +154,23 @@ export default function GenerationConfiguration() {
       const sceneParam = Number(searchParams.get('scene'));
       const projectParam = Number(searchParams.get('project'));
 
+      // Prefer URL param, then ProjectContext, then first project
+      let initialProjectId: number | null = null;
       if (Number.isFinite(projectParam) && projectParam > 0) {
-        setSelectedProjectId(projectParam);
+        initialProjectId = projectParam;
+      } else if (currentProject) {
+        initialProjectId = currentProject.id;
       } else if (projectsData.length > 0) {
-        setSelectedProjectId(projectsData[0].id);
+        initialProjectId = projectsData[0].id;
+      }
+
+      if (initialProjectId) {
+        setSelectedProjectId(initialProjectId);
+        // Sync with ProjectContext
+        const projectData = projectsData.find(p => p.id === initialProjectId);
+        if (projectData && (!currentProject || currentProject.id !== initialProjectId)) {
+          setCurrentProject(projectData);
+        }
       }
 
       if (Number.isFinite(sceneParam) && sceneParam > 0) {
@@ -276,7 +298,14 @@ export default function GenerationConfiguration() {
               <Select
                 label="Project"
                 value={selectedProjectId ?? ''}
-                onChange={(e) => setSelectedProjectId(e.target.value ? Number(e.target.value) : null)}
+                onChange={(e) => {
+                  const projectId = e.target.value ? Number(e.target.value) : null;
+                  setSelectedProjectId(projectId);
+                  if (projectId) {
+                    const projectData = projects.find(p => p.id === projectId);
+                    if (projectData) setCurrentProject(projectData);
+                  }
+                }}
               >
                 {projects.map((project) => (
                   <MenuItem key={project.id} value={project.id}>
@@ -333,17 +362,16 @@ export default function GenerationConfiguration() {
                   return (
                     <Grid item xs={12} sm={6} md={4} key={character.id}>
                       <Box
+                        className={`character-card ${isSelected ? 'selected' : ''}`}
+                        onClick={() => setSelectedCharacterId(isSelected ? null : character.id)}
                         sx={{
                           p: 2,
-                          border: `1px solid ${isSelected ? '#6200ea' : '#555'}`,
                           borderRadius: 2,
                           cursor: 'pointer',
-                          backgroundColor: isSelected ? '#3700ea20' : 'transparent',
                           display: 'flex',
                           gap: 1.5,
                           alignItems: 'center',
                         }}
-                        onClick={() => setSelectedCharacterId(isSelected ? null : character.id)}
                       >
                         <Avatar
                           src={
@@ -403,7 +431,7 @@ export default function GenerationConfiguration() {
               rows={2}
               label="Negative prompt (optional)"
               value={negativePrompt ?? ''}
-              onChange={(e) => setNegativePrompt(e.target.value || null)}
+              onChange={(e) => { const v = e.target.value; setNegativePrompt(v === '' ? '' : (v || null)); }}
               placeholder="Leave empty for system default, or enter custom negative prompt"
               margin="normal"
               helperText={negativePrompt === null 

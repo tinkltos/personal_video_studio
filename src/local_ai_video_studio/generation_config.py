@@ -312,7 +312,7 @@ class GenerationConfig(GenerationConfigBase):
             "shift": self.shift,
             "sampler_name": self.sampler_name.value if isinstance(self.sampler_name, SamplerName) else self.sampler_name,
             "scheduler": self.scheduler.value if isinstance(self.scheduler, SchedulerType) else self.scheduler,
-            "resolution_preset": self.resolution_preset.value if self.resolution_preset else None,
+            "resolution_preset": self.resolution_preset.value if isinstance(self.resolution_preset, ResolutionPreset) else self.resolution_preset,
             "character_id": self.character_id,
             "scene_id": self.scene_id,
             "workflow_id": self.workflow_id,
