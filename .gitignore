@@ -54,6 +54,9 @@ temp/
 logs/
 *.log
 
+# wan22_probe.py write directory (local diagnostic artefacts)
+probe_output/
+
 # OS
 .DS_Store
 
