@@ -32,6 +32,12 @@ from __future__ import annotations
 import json
 from typing import Any, Dict, List, Optional
 
+# Import defaults from unified config (single source of truth)
+from local_ai_video_studio.generation_config import (
+    GenerationDefaults,
+    ResolutionPreset,
+)
+
 # ---------------------------------------------------------------------------
 # Model filenames — discovered via ComfyUI /object_info on this server.
 # ---------------------------------------------------------------------------
@@ -53,20 +59,6 @@ RESOLUTION_PRESETS: Dict[str, Dict[str, int]] = {
     "960x544": {"width": 960, "height": 544},
     "1280x704": {"width": 1280, "height": 704},
 }
-
-DEFAULT_WIDTH = 832
-DEFAULT_HEIGHT = 480
-DEFAULT_LENGTH = 49          # frames (4n+1 form for Wan temporal VAE)
-DEFAULT_FPS = 16.0
-DEFAULT_STEPS = 20
-DEFAULT_CFG = 5.0
-DEFAULT_SHIFT = 8.0
-DEFAULT_SAMPLER = "uni_pc"
-DEFAULT_SCHEDULER = "simple"
-DEFAULT_NEGATIVE_PROMPT = (
-    "色调艳丽，过曝，静态，模糊，低分辨率，低质量，变形，畸形，残缺，多余肢体，"
-    "水印，字幕，文字，logo，噪点，最差质量"
-)
 
 
 class WorkflowBuildError(Exception):
@@ -91,7 +83,7 @@ def _clamp_float(value: Any, minimum: float, maximum: float, default: float) -> 
 
 def normalize_length(length: Any) -> int:
     """Wan latent requires (length - 1) % 4 == 0, i.e. 4n+1 frames."""
-    value = _clamp_int(length, 1, 16384, DEFAULT_LENGTH)
+    value = _clamp_int(length, 1, 16384, GenerationDefaults.LENGTH)
     remainder = (value - 1) % 4
     if remainder:
         value += 4 - remainder
@@ -100,8 +92,8 @@ def normalize_length(length: Any) -> int:
 
 def normalize_resolution(width: Any, height: Any) -> tuple[int, int]:
     """Constrain width/height to Wan-safe multiples of 32."""
-    w = _clamp_int(width, 32, 16384, DEFAULT_WIDTH)
-    h = _clamp_int(height, 32, 16384, DEFAULT_HEIGHT)
+    w = _clamp_int(width, 32, 16384, GenerationDefaults.WIDTH)
+    h = _clamp_int(height, 32, 16384, GenerationDefaults.HEIGHT)
     w = max(32, (w // 32) * 32)
     h = max(32, (h // 32) * 32)
     return w, h
@@ -117,17 +109,17 @@ def _resolve_seed(seed: Optional[int], randomize: bool) -> Dict[str, Any]:
 def build_wan22_ti2v_workflow(
     prompt: str,
     negative_prompt: Optional[str] = None,
-    width: int = DEFAULT_WIDTH,
-    height: int = DEFAULT_HEIGHT,
-    length: int = DEFAULT_LENGTH,
-    fps: float = DEFAULT_FPS,
-    steps: int = DEFAULT_STEPS,
-    cfg: float = DEFAULT_CFG,
-    shift: float = DEFAULT_SHIFT,
+    width: int = GenerationDefaults.WIDTH,
+    height: int = GenerationDefaults.HEIGHT,
+    length: int = GenerationDefaults.LENGTH,
+    fps: float = GenerationDefaults.FPS,
+    steps: int = GenerationDefaults.STEPS,
+    cfg: float = GenerationDefaults.CFG,
+    shift: float = GenerationDefaults.SHIFT,
     seed: Optional[int] = None,
-    randomize_seed: bool = True,
-    sampler_name: str = DEFAULT_SAMPLER,
-    scheduler: str = DEFAULT_SCHEDULER,
+    randomize_seed: bool = GenerationDefaults.RANDOMIZE_SEED,
+    sampler_name: str = GenerationDefaults.SAMPLER.value,
+    scheduler: str = GenerationDefaults.SCHEDULER.value,
     start_image: Optional[str] = None,
     reference_images: Optional[List[str]] = None,
     filename_prefix: str = "video/local_ai_video_studio",
@@ -149,9 +141,14 @@ def build_wan22_ti2v_workflow(
     ``build_wan22_ti2v_workflow_ext`` as ``ignored_reference_images`` rather
     than being silently discarded.
 
+    Negative prompt semantics:
+    - None (default): Use system default negative prompt
+    - "" (empty string): Explicit empty negative prompt (no negative conditioning)
+    - "text": Use the provided negative prompt
+
     Args:
         prompt: Positive text prompt (required)
-        negative_prompt: Negative prompt (optional, uses default if not provided)
+        negative_prompt: Negative prompt (see semantics above)
         width: Target video width (multiple of 32)
         height: Target video height (multiple of 32)
         length: Number of frames (4n+1 format)
@@ -188,10 +185,10 @@ def build_wan22_ti2v_workflow(
 
     width, height = normalize_resolution(width, height)
     length = normalize_length(length)
-    fps = _clamp_float(fps, 1.0, 120.0, DEFAULT_FPS)
-    steps = _clamp_int(steps, 1, 10000, DEFAULT_STEPS)
-    cfg = _clamp_float(cfg, 0.0, 100.0, DEFAULT_CFG)
-    shift = _clamp_float(shift, 0.0, 100.0, DEFAULT_SHIFT)
+    fps = _clamp_float(fps, 1.0, 120.0, GenerationDefaults.FPS)
+    steps = _clamp_int(steps, 1, 10000, GenerationDefaults.STEPS)
+    cfg = _clamp_float(cfg, 0.0, 100.0, GenerationDefaults.CFG)
+    shift = _clamp_float(shift, 0.0, 100.0, GenerationDefaults.SHIFT)
     seed_payload = _resolve_seed(seed, randomize_seed)
 
     # Normalize reference_images to a list
@@ -230,7 +227,11 @@ def build_wan22_ti2v_workflow(
         "7": {
             "class_type": "CLIPTextEncode",
             "inputs": {
-                "text": negative_prompt if negative_prompt else DEFAULT_NEGATIVE_PROMPT,
+                "text": (
+                    negative_prompt
+                    if negative_prompt is not None
+                    else ""
+                ),
                 "clip": ["2", 0],
             },
             "_meta": {"title": "Negative Prompt"},
@@ -258,6 +259,7 @@ def build_wan22_ti2v_workflow(
                 "start_at_step": 0,
                 "end_at_step": 10000,
                 "return_with_leftover_noise": "disable",
+                "control_after_generate": seed_payload["control_after_generate"],
             },
             "_meta": {"title": "KSampler (Advanced)"},
         },
@@ -339,17 +341,17 @@ def build_wan22_ti2v_workflow(
 def build_wan22_ti2v_workflow_ext(
     prompt: str,
     negative_prompt: Optional[str] = None,
-    width: int = DEFAULT_WIDTH,
-    height: int = DEFAULT_HEIGHT,
-    length: int = DEFAULT_LENGTH,
-    fps: float = DEFAULT_FPS,
-    steps: int = DEFAULT_STEPS,
-    cfg: float = DEFAULT_CFG,
-    shift: float = DEFAULT_SHIFT,
+    width: int = GenerationDefaults.WIDTH,
+    height: int = GenerationDefaults.HEIGHT,
+    length: int = GenerationDefaults.LENGTH,
+    fps: float = GenerationDefaults.FPS,
+    steps: int = GenerationDefaults.STEPS,
+    cfg: float = GenerationDefaults.CFG,
+    shift: float = GenerationDefaults.SHIFT,
     seed: Optional[int] = None,
-    randomize_seed: bool = True,
-    sampler_name: str = DEFAULT_SAMPLER,
-    scheduler: str = DEFAULT_SCHEDULER,
+    randomize_seed: bool = GenerationDefaults.RANDOMIZE_SEED,
+    sampler_name: str = GenerationDefaults.SAMPLER.value,
+    scheduler: str = GenerationDefaults.SCHEDULER.value,
     start_image: Optional[str] = None,
     reference_images: Optional[List[str]] = None,
     filename_prefix: str = "video/local_ai_video_studio",
@@ -398,6 +400,8 @@ def build_wan22_ti2v_workflow_ext(
     if start_image:
         # Explicit start_image takes precedence
         conditioning_image = start_image
+        # All reference_images are ignored since start_image is used
+        ignored = ref_list
     elif ref_list:
         # First reference becomes the conditioning image
         conditioning_image = ref_list[0]
@@ -425,13 +429,13 @@ def get_wan22_ti2v_template() -> Dict[str, Any]:
     return build_wan22_ti2v_workflow(
         prompt="placeholder",
         negative_prompt="",
-        width=DEFAULT_WIDTH,
-        height=DEFAULT_HEIGHT,
-        length=DEFAULT_LENGTH,
-        fps=DEFAULT_FPS,
-        steps=DEFAULT_STEPS,
-        cfg=DEFAULT_CFG,
-        shift=DEFAULT_SHIFT,
+        width=GenerationDefaults.WIDTH,
+        height=GenerationDefaults.HEIGHT,
+        length=GenerationDefaults.LENGTH,
+        fps=GenerationDefaults.FPS,
+        steps=GenerationDefaults.STEPS,
+        cfg=GenerationDefaults.CFG,
+        shift=GenerationDefaults.SHIFT,
         seed=0,
         randomize_seed=False,
     )

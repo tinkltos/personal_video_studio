@@ -17,8 +17,12 @@ import {
   Chip,
   Avatar,
   Snackbar,
+  Accordion,
+  AccordionSummary,
+  AccordionDetails,
+  FormHelperText,
 } from '@mui/material';
-import { PlayArrow } from '@mui/icons-material';
+import { PlayArrow, ExpandMore as ExpandMoreIcon } from '@mui/icons-material';
 import { api } from '../api/client';
 import { Project, Character, Scene, Workflow } from '../types';
 import { imageUrl } from '../utils/media';
@@ -44,9 +48,40 @@ const DEFAULTS = {
   fps: 16,
   steps: 20,
   cfg: 5.0,
+  shift: 8.0,
+  samplerName: 'uni_pc',
+  scheduler: 'simple',
+  randomizeSeed: true,
 };
 
 const WAN_WORKFLOW_ID = 'wan22_ti2v';
+
+const RESOLUTION_PRESETS = [
+  { value: '832x480', label: '832×480 (480p)' },
+  { value: '960x544', label: '960×544 (544p)' },
+  { value: '1280x704', label: '1280×704 (704p)' },
+];
+
+const SAMPLERS = [
+  { value: 'uni_pc', label: 'UniPC' },
+  { value: 'euler', label: 'Euler' },
+  { value: 'euler_ancestral', label: 'Euler Ancestral' },
+  { value: 'dpmpp_2m', label: 'DPM++ 2M' },
+  { value: 'dpmpp_2m_sde', label: 'DPM++ 2M SDE' },
+  { value: 'dpmpp_sde', label: 'DPM++ SDE' },
+  { value: 'ddim', label: 'DDIM' },
+  { value: 'lcm', label: 'LCM' },
+];
+
+const SCHEDULERS = [
+  { value: 'simple', label: 'Simple' },
+  { value: 'normal', label: 'Normal' },
+  { value: 'karras', label: 'Karras' },
+  { value: 'exponential', label: 'Exponential' },
+  { value: 'polyexponential', label: 'PolyExponential' },
+  { value: 'sgm_uniform', label: 'SGM Uniform' },
+  { value: 'ays_sde', label: 'AYS SDE' },
+];
 
 export default function GenerationConfiguration() {
   const [searchParams] = useSearchParams();
@@ -63,7 +98,7 @@ export default function GenerationConfiguration() {
   const [selectedSceneId, setSelectedSceneId] = useState<number | null>(null);
 
   const [prompt, setPrompt] = useState('');
-  const [negativePrompt, setNegativePrompt] = useState('');
+  const [negativePrompt, setNegativePrompt] = useState<string | null>(null); // null = system default
   const [width, setWidth] = useState<number>(DEFAULTS.width);
   const [height, setHeight] = useState<number>(DEFAULTS.height);
   const [length, setLength] = useState<number>(DEFAULTS.length);
@@ -71,11 +106,18 @@ export default function GenerationConfiguration() {
   const [steps, setSteps] = useState<number>(DEFAULTS.steps);
   const [cfg, setCfg] = useState<number>(DEFAULTS.cfg);
   const [seed, setSeed] = useState<string>('');
+  // WAN-specific advanced parameters
+  const [shift, setShift] = useState<number>(DEFAULTS.shift);
+  const [samplerName, setSamplerName] = useState<string>(DEFAULTS.samplerName);
+  const [scheduler, setScheduler] = useState<string>(DEFAULTS.scheduler);
+  const [randomizeSeed, setRandomizeSeed] = useState<boolean>(DEFAULTS.randomizeSeed);
+  const [resolutionPreset, setResolutionPreset] = useState<string>('');
 
   const [submitting, setSubmitting] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [submittedJob, setSubmittedJob] = useState<{ id: number; promptId: string | null } | null>(null);
   const [toast, setToast] = useState<string | null>(null);
+  const [showAdvanced, setShowAdvanced] = useState(false);
 
   useEffect(() => {
     loadInitial();
@@ -154,7 +196,7 @@ export default function GenerationConfiguration() {
         sceneId: selectedSceneId ?? undefined,
         workflowId: selectedWorkflow || WAN_WORKFLOW_ID,
         prompt: prompt.trim(),
-        negativePrompt: negativePrompt.trim() || undefined,
+        negativePrompt: negativePrompt === '' ? '' : (negativePrompt || undefined), // Preserve empty string
         characterId: selectedCharacterId ?? undefined,
         width,
         height,
@@ -163,6 +205,11 @@ export default function GenerationConfiguration() {
         steps,
         cfg,
         seed: Number.isFinite(parsedSeed) ? parsedSeed : undefined,
+        shift,
+        samplerName,
+        scheduler,
+        randomizeSeed,
+        resolutionPreset: resolutionPreset || undefined,
       });
 
       setSubmittedJob({ id: job.id, promptId: job.comfyui_prompt_id });
@@ -355,10 +402,15 @@ export default function GenerationConfiguration() {
               multiline
               rows={2}
               label="Negative prompt (optional)"
-              value={negativePrompt}
-              onChange={(e) => setNegativePrompt(e.target.value)}
-              placeholder="blurry, low quality, distorted"
+              value={negativePrompt ?? ''}
+              onChange={(e) => setNegativePrompt(e.target.value || null)}
+              placeholder="Leave empty for system default, or enter custom negative prompt"
               margin="normal"
+              helperText={negativePrompt === null 
+                ? "Using system default negative prompt" 
+                : negativePrompt === '' 
+                  ? "Explicit empty negative prompt (no negative conditioning)" 
+                  : undefined}
             />
           </Paper>
         </Grid>
@@ -370,6 +422,34 @@ export default function GenerationConfiguration() {
             </Typography>
             <Grid container spacing={2} mt={1}>
               <Grid item xs={6} md={3}>
+                <FormControl fullWidth>
+                  <InputLabel>Resolution Preset</InputLabel>
+                  <Select
+                    label="Resolution Preset"
+                    value={resolutionPreset}
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      setResolutionPreset(val);
+                      if (val) {
+                        const preset = RESOLUTION_PRESETS.find(p => p.value === val);
+                        if (preset) {
+                          // This will be overridden by the preset on backend
+                          // but we show the values for reference
+                        }
+                      }
+                    }}
+                  >
+                    <MenuItem value="">Custom (use Width/Height below)</MenuItem>
+                    {RESOLUTION_PRESETS.map((preset) => (
+                      <MenuItem key={preset.value} value={preset.value}>
+                        {preset.label}
+                      </MenuItem>
+                    ))}
+                  </Select>
+                  <FormHelperText>Presets override Width/Height. Only 480p+ supported for reliable results.</FormHelperText>
+                </FormControl>
+              </Grid>
+              <Grid item xs={6} md={3}>
                 <TextField
                   fullWidth
                   label="Width"
@@ -377,6 +457,7 @@ export default function GenerationConfiguration() {
                   value={width}
                   onChange={(e) => setWidth(Number(e.target.value))}
                   inputProps={{ min: 64, max: 2048, step: 8 }}
+                  disabled={!!resolutionPreset}
                 />
               </Grid>
               <Grid item xs={6} md={3}>
@@ -387,6 +468,7 @@ export default function GenerationConfiguration() {
                   value={height}
                   onChange={(e) => setHeight(Number(e.target.value))}
                   inputProps={{ min: 64, max: 2048, step: 8 }}
+                  disabled={!!resolutionPreset}
                 />
               </Grid>
               <Grid item xs={6} md={3}>
@@ -456,6 +538,73 @@ export default function GenerationConfiguration() {
                 </FormControl>
               </Grid>
             </Grid>
+
+            {/* Advanced WAN 2.2 Settings */}
+            <Accordion expanded={showAdvanced} onChange={() => setShowAdvanced(!showAdvanced)} sx={{ mt: 2 }}>
+              <AccordionSummary expandIcon={<ExpandMoreIcon />}>
+                <Typography variant="subtitle1">Advanced WAN 2.2 Settings</Typography>
+              </AccordionSummary>
+              <AccordionDetails>
+                <Grid container spacing={2}>
+                  <Grid item xs={6} md={3}>
+                    <TextField
+                      fullWidth
+                      label="Shift"
+                      type="number"
+                      value={shift}
+                      onChange={(e) => setShift(Number(e.target.value))}
+                      inputProps={{ min: 0, max: 100, step: 0.5 }}
+                      helperText="Model sampling shift (default 8.0)"
+                    />
+                  </Grid>
+                  <Grid item xs={6} md={3}>
+                    <FormControl fullWidth>
+                      <InputLabel>Sampler</InputLabel>
+                      <Select
+                        label="Sampler"
+                        value={samplerName}
+                        onChange={(e) => setSamplerName(e.target.value)}
+                      >
+                        {SAMPLERS.map((s) => (
+                          <MenuItem key={s.value} value={s.value}>
+                            {s.label}
+                          </MenuItem>
+                        ))}
+                      </Select>
+                    </FormControl>
+                  </Grid>
+                  <Grid item xs={6} md={3}>
+                    <FormControl fullWidth>
+                      <InputLabel>Scheduler</InputLabel>
+                      <Select
+                        label="Scheduler"
+                        value={scheduler}
+                        onChange={(e) => setScheduler(e.target.value)}
+                      >
+                        {SCHEDULERS.map((s) => (
+                          <MenuItem key={s.value} value={s.value}>
+                            {s.label}
+                          </MenuItem>
+                        ))}
+                      </Select>
+                    </FormControl>
+                  </Grid>
+                  <Grid item xs={6} md={3}>
+                    <FormControl fullWidth>
+                      <input
+                        type="checkbox"
+                        checked={randomizeSeed}
+                        onChange={(e) => setRandomizeSeed(e.target.checked)}
+                        id="randomize-seed"
+                      />
+                      <label htmlFor="randomize-seed" style={{ marginLeft: 8 }}>
+                        Randomize seed after generation
+                      </label>
+                    </FormControl>
+                  </Grid>
+                </Grid>
+              </AccordionDetails>
+            </Accordion>
 
             {errorMessage && (
               <Alert severity="error" sx={{ mt: 2 }}>

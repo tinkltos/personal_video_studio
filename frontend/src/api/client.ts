@@ -235,6 +235,11 @@ export const api = {
       steps: data.steps,
       cfg: data.cfg,
       seed: data.seed,
+      shift: data.shift,
+      sampler_name: data.samplerName,
+      scheduler: data.scheduler,
+      randomize_seed: data.randomizeSeed,
+      resolution_preset: data.resolutionPreset,
     };
     const response = await apiClient.post<GenerationJob>(
       `/projects/${data.projectId}/generation-jobs`,
@@ -281,15 +286,26 @@ export const api = {
     return response.data;
   },
 
-  triggerComfyUIGeneration: async (data: { projectId: number; sceneId?: number; workflowId: string; prompt?: string; seed?: number; width?: number; height?: number }) => {
+  triggerComfyUIGeneration: async (data: GenerationParams) => {
     const formData = new FormData();
     formData.append('project_id', data.projectId.toString());
     formData.append('workflow_id', data.workflowId);
     if (data.sceneId) formData.append('scene_id', data.sceneId.toString());
     if (data.prompt) formData.append('prompt', data.prompt);
-    if (data.seed) formData.append('seed', data.seed.toString());
+    if (data.negativePrompt !== undefined) formData.append('negative_prompt', data.negativePrompt);
+    if (data.characterId) formData.append('character_id', data.characterId.toString());
+    if (data.seed !== undefined) formData.append('seed', data.seed.toString());
     if (data.width) formData.append('width', data.width.toString());
     if (data.height) formData.append('height', data.height.toString());
+    if (data.length) formData.append('length', data.length.toString());
+    if (data.fps) formData.append('fps', data.fps.toString());
+    if (data.steps) formData.append('steps', data.steps.toString());
+    if (data.cfg) formData.append('cfg', data.cfg.toString());
+    if (data.shift) formData.append('shift', data.shift.toString());
+    if (data.samplerName) formData.append('sampler_name', data.samplerName);
+    if (data.scheduler) formData.append('scheduler', data.scheduler);
+    if (data.randomizeSeed !== undefined) formData.append('randomize_seed', data.randomizeSeed.toString());
+    if (data.resolutionPreset) formData.append('resolution_preset', data.resolutionPreset);
 
     const response = await apiClient.post<GenerationJob>('/comfyui/generate', formData, {
       headers: {

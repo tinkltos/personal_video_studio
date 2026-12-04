@@ -18,20 +18,19 @@ offered as presets or used as API defaults.
 import pytest
 
 from local_ai_video_studio.workflows.wan22_ti2v import (
-    DEFAULT_HEIGHT,
-    DEFAULT_WIDTH,
     RESOLUTION_PRESETS,
     WorkflowBuildError,
     build_wan22_ti2v_workflow,
     validate_workflow,
 )
+from local_ai_video_studio.generation_config import GenerationDefaults
 
 
 class TestResolutionPresets:
     """Only 480p..1080p presets may be offered."""
 
     def test_default_is_480p(self):
-        assert (DEFAULT_WIDTH, DEFAULT_HEIGHT) == (832, 480)
+        assert (GenerationDefaults.WIDTH, GenerationDefaults.HEIGHT) == (832, 480)
 
     def test_no_preset_below_480p(self):
         for name, preset in RESOLUTION_PRESETS.items():
@@ -75,6 +74,15 @@ class TestGenerateEndpointDefaults:
         from local_ai_video_studio.api import routes
 
         sig = inspect.signature(routes.trigger_comfyui_generation)
-        # FastAPI Form wraps the value; the real default lives in .default
-        assert sig.parameters["width"].default.default == 832
-        assert sig.parameters["height"].default.default == 480
+        # FastAPI Form wraps the value; now uses None as default
+        # GenerationConfig handles the actual defaults
+        assert sig.parameters["width"].default.default is None
+        assert sig.parameters["height"].default.default is None
+
+    def test_generation_config_defaults_are_480p(self):
+        """Verify GenerationConfig applies 480p defaults"""
+        from local_ai_video_studio.generation_config import create_generation_config
+        
+        config = create_generation_config(prompt="test", project_id=1)
+        assert config.width == 832
+        assert config.height == 480

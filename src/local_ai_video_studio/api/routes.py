@@ -30,13 +30,18 @@ from local_ai_video_studio.media_processor import MediaProcessor, MediaProcessor
 from local_ai_video_studio.comfyui_adapter import ComfyUIAdapter, ComfyUIError
 from local_ai_video_studio.workflows import get_workflow_registry
 from local_ai_video_studio.workflows.wan22_ti2v import (
-    DEFAULT_CFG,
-    DEFAULT_FPS,
-    DEFAULT_HEIGHT,
-    DEFAULT_LENGTH,
-    DEFAULT_STEPS,
-    DEFAULT_WIDTH,
     build_wan22_ti2v_workflow,
+    build_wan22_ti2v_workflow_ext,
+    validate_workflow,
+    WorkflowBuildError,
+)
+from local_ai_video_studio.generation_config import (
+    GenerationConfig,
+    GenerationConfigBase,
+    GenerationDefaults,
+    ResolutionPreset,
+    SamplerName,
+    SchedulerType,
 )
 
 
@@ -412,6 +417,12 @@ class GenerationJobCreate(BaseModel):
     cfg: Optional[float] = None
     seed: Optional[int] = None
     negative_prompt: Optional[str] = None
+    # WAN-specific advanced parameters
+    shift: Optional[float] = None
+    sampler_name: Optional[str] = None
+    scheduler: Optional[str] = None
+    randomize_seed: Optional[bool] = None
+    resolution_preset: Optional[str] = None
 
 
 class GenerationJobResponse(BaseModel):
@@ -1232,7 +1243,7 @@ logger = logging.getLogger(__name__)
 async def _build_generation_workflow(
     job: GenerationJobCreate,
     db,
-) -> Dict[str, Any]:
+) -> tuple[Dict[str, Any], Dict[str, Any]]:
     """Build the ComfyUI prompt for a generation job.
 
     Character reference photographs are:
@@ -1249,12 +1260,21 @@ async def _build_generation_workflow(
     """
     from local_ai_video_studio.workflows.wan22_ti2v import (
         build_wan22_ti2v_workflow,
+        build_wan22_ti2v_workflow_ext,
         validate_workflow,
         WorkflowBuildError,
     )
     from local_ai_video_studio.media_processor import (
         prepare_reference_for_conditioning,
         detect_multi_panel_image,
+    )
+    from local_ai_video_studio.generation_config import (
+        GenerationConfig,
+        GenerationConfigBase,
+        GenerationDefaults,
+        ResolutionPreset,
+        SamplerName,
+        SchedulerType,
     )
     
     workflow_registry = get_workflow_registry()
@@ -1263,8 +1283,33 @@ async def _build_generation_workflow(
     if not workflow:
         raise HTTPException(status_code=404, detail="Workflow not found")
 
-    target_width = job.width or DEFAULT_WIDTH
-    target_height = job.height or DEFAULT_HEIGHT
+    # Build unified GenerationConfig from job parameters
+    # This handles defaults, validation, normalization, and preserves None vs "" semantics
+    config_base = GenerationConfigBase(
+        project_id=job.project_id,
+        workflow_id=job.workflow_id,
+        prompt=job.prompt or "a beautiful scene",
+        negative_prompt=job.negative_prompt,
+        character_id=job.character_id,
+        scene_id=job.scene_id,
+        width=job.width,
+        height=job.height,
+        length=job.length,
+        fps=job.fps,
+        steps=job.steps,
+        cfg=job.cfg,
+        seed=job.seed,
+        shift=job.shift,
+        sampler_name=job.sampler_name,
+        scheduler=job.scheduler,
+        randomize_seed=job.randomize_seed,
+        resolution_preset=job.resolution_preset,
+    )
+    config = GenerationConfig.from_base(config_base)
+    
+    # Use the resolved width/height for reference preparation
+    target_width = config.width
+    target_height = config.height
     
     reference_images: List[str] = []
     conditioning_image: Optional[str] = None
@@ -1354,17 +1399,11 @@ async def _build_generation_workflow(
                         f"for Wan 2.2 TI2V-5B (single-start-image limitation)"
                     )
 
-    input_data: Dict[str, Any] = {
-        "prompt": job.prompt,
-        "negative_prompt": job.negative_prompt,
-        "character_id": character_id,
-        "reference_images": reference_images,
-    }
-    for key in ("width", "height", "length", "fps", "steps", "cfg", "seed"):
-        value = getattr(job, key)
-        if value is not None:
-            input_data[key] = value
-
+    # Build input_data with resolved config (includes normalization_log and warnings)
+    input_data: Dict[str, Any] = config.to_api_response()
+    input_data["reference_images"] = reference_images
+    input_data["character_id"] = character_id
+    
     # Add warning metadata if any
     if reference_warnings:
         input_data["reference_warnings"] = reference_warnings
@@ -1378,24 +1417,22 @@ async def _build_generation_workflow(
         input_data["conditioning_image"] = conditioning_image
 
     if job.workflow_id == "wan22_ti2v":
-        prompt = build_wan22_ti2v_workflow(
-            prompt=job.prompt or "a beautiful scene",
-            negative_prompt=job.negative_prompt,
+        # Use extended builder to get summary (ignored references)
+        workflow_nodes, summary = build_wan22_ti2v_workflow_ext(
+            **config.to_builder_params(),
             reference_images=reference_images or None,
-            width=job.width or DEFAULT_WIDTH,
-            height=job.height or DEFAULT_HEIGHT,
-            length=job.length or DEFAULT_LENGTH,
-            fps=job.fps or DEFAULT_FPS,
-            steps=job.steps or DEFAULT_STEPS,
-            cfg=job.cfg or DEFAULT_CFG,
-            seed=job.seed,
             filename_prefix=f"video/lavs_project_{job.project_id}",
         )
         
+        # Merge summary into input_data for persistence
+        input_data["builder_summary"] = summary
+        
         # Validate the workflow
-        errors = validate_workflow(prompt)
+        errors = validate_workflow(workflow_nodes)
         if errors:
             raise HTTPException(status_code=400, detail=f"Invalid workflow: {errors}")
+        
+        prompt = workflow_nodes
     else:
         # Legacy template workflows: apply input mapping.
         prompt = workflow_registry.map_inputs(workflow, input_data)
@@ -1621,13 +1658,22 @@ async def trigger_comfyui_generation(
     scene_id: Optional[int] = None,
     workflow_id: str = Form(...),
     prompt: Optional[str] = Form(""),
-    seed: Optional[int] = Form(0),
-    # 832x480 (480p) is the smallest size TI2V-5B renders reliably; smaller
-    # payloads were measured to produce posterised/banded frames.
-    width: Optional[int] = Form(DEFAULT_WIDTH),
-    height: Optional[int] = Form(DEFAULT_HEIGHT),
+    negative_prompt: Optional[str] = Form(None),
+    character_id: Optional[int] = Form(None),
+    seed: Optional[int] = Form(None),
+    width: Optional[int] = Form(None),
+    height: Optional[int] = Form(None),
+    length: Optional[int] = Form(None),
+    fps: Optional[float] = Form(None),
+    steps: Optional[int] = Form(None),
+    cfg: Optional[float] = Form(None),
+    shift: Optional[float] = Form(None),
+    sampler_name: Optional[str] = Form(None),
+    scheduler: Optional[str] = Form(None),
+    randomize_seed: Optional[bool] = Form(None),
+    resolution_preset: Optional[str] = Form(None),
 ):
-    """Trigger a ComfyUI generation job"""
+    """Trigger a ComfyUI generation job with full parameter support"""
     try:
         async with get_db() as db:
             # Get workflow
@@ -1637,26 +1683,108 @@ async def trigger_comfyui_generation(
             if not workflow:
                 raise HTTPException(status_code=404, detail="Workflow not found")
 
-            # Map inputs
-            mapped_workflow = workflow_registry.map_inputs(workflow, {
-                "prompt": prompt,
-                "seed": seed,
-                "width": width,
-                "height": height,
-            })
-            print(f"\n=== Mapped workflow keys: {list(mapped_workflow.keys())} ===")
-            if 'prompt' in mapped_workflow:
-                print(f"Prompt keys: {list(mapped_workflow['prompt'].keys())}")
-                print(f"Sample node: {list(mapped_workflow['prompt'].values())[0]}")
-            print("=== End mapped workflow ===\n")
+            # Build unified GenerationConfig for validation and normalization
+            config_base = GenerationConfigBase(
+                project_id=project_id,
+                workflow_id=workflow_id,
+                prompt=prompt or "a beautiful scene",
+                negative_prompt=negative_prompt,
+                character_id=character_id,
+                scene_id=scene_id,
+                width=width,
+                height=height,
+                length=length,
+                fps=fps,
+                steps=steps,
+                cfg=cfg,
+                seed=seed,
+                shift=shift,
+                sampler_name=sampler_name,
+                scheduler=scheduler,
+                randomize_seed=randomize_seed,
+                resolution_preset=resolution_preset,
+            )
+            config = GenerationConfig.from_base(config_base)
+            
+            # Handle character references if provided
+            reference_images: List[str] = []
+            if character_id:
+                from local_ai_video_studio.media_processor import (
+                    prepare_reference_for_conditioning,
+                    detect_multi_panel_image,
+                )
+                result = await db.execute(
+                    text("""SELECT * FROM character_references
+                            WHERE character_id = :character_id
+                            ORDER BY is_primary DESC, position, created_at"""),
+                    {"character_id": character_id},
+                )
+                reference_rows = result.all()
+                
+                if reference_rows:
+                    settings = get_settings()
+                    temp_dir = settings.temp_dir
+                    prepared_dir = temp_dir / "prepared_references"
+                    
+                    raw_paths = [Path(r._asdict()["file_path"]) for r in reference_rows]
+                    prepared_paths = []
+                    for raw_path in raw_paths:
+                        result_data = prepare_reference_for_conditioning(
+                            source_path=raw_path,
+                            out_dir=prepared_dir,
+                            width=config.width,
+                            height=config.height,
+                        )
+                        prepared_paths.append(Path(result_data["path"]))
+                    
+                    async with ComfyUIAdapter() as adapter:
+                        uploaded_names = await upload_reference_images_to_comfyui(adapter, prepared_paths)
+                        reference_images = uploaded_names
+
+            # Build workflow based on type
+            if workflow_id == "wan22_ti2v":
+                from local_ai_video_studio.workflows.wan22_ti2v import (
+                    build_wan22_ti2v_workflow_ext,
+                    validate_workflow,
+                )
+                workflow_nodes, summary = build_wan22_ti2v_workflow_ext(
+                    **config.to_builder_params(),
+                    reference_images=reference_images or None,
+                    filename_prefix=f"video/lavs_project_{project_id}",
+                )
+                
+                errors = validate_workflow(workflow_nodes)
+                if errors:
+                    raise HTTPException(status_code=400, detail=f"Invalid workflow: {errors}")
+                
+                mapped_workflow = workflow_nodes
+                input_data = config.to_api_response()
+                input_data["reference_images"] = reference_images
+                input_data["builder_summary"] = summary
+            else:
+                # Legacy template workflows
+                input_data = config.to_api_response()
+                input_data["reference_images"] = reference_images
+                mapped_workflow = workflow_registry.map_inputs(workflow, input_data)
 
             # Insert job
             now = datetime.now(timezone.utc)
             result = await db.execute(
                 text("""INSERT INTO generation_jobs
-                   (project_id, scene_id, workflow_id, prompt, created_at)
-                   VALUES (:project_id, :scene_id, :workflow_id, :prompt, :created_at)"""),
-                {"project_id": project_id, "scene_id": scene_id, "workflow_id": workflow_id, "prompt": prompt, "created_at": now},
+                   (project_id, scene_id, workflow_id, prompt, status, progress,
+                    input_data, created_at)
+                   VALUES (:project_id, :scene_id, :workflow_id, :prompt, :status, :progress,
+                           :input_data, :created_at)"""),
+                {
+                    "project_id": project_id,
+                    "scene_id": scene_id,
+                    "workflow_id": workflow_id,
+                    "prompt": prompt,
+                    "status": "queued",
+                    "progress": 0,
+                    "input_data": json.dumps(input_data),
+                    "created_at": now,
+                },
             )
             await db.commit()
 
@@ -1670,8 +1798,8 @@ async def trigger_comfyui_generation(
 
                 # Update job with ComfyUI prompt ID
                 await db.execute(
-                    text("UPDATE generation_jobs SET comfyui_prompt_id = :comfyui_prompt_id, status = 'running' WHERE id = :id"),
-                    {"comfyui_prompt_id": comfyui_prompt_id, "id": job_id},
+                    text("UPDATE generation_jobs SET comfyui_prompt_id = :comfyui_prompt_id, status = 'running', started_at = :started_at WHERE id = :id"),
+                    {"comfyui_prompt_id": comfyui_prompt_id, "started_at": now, "id": job_id},
                 )
                 await db.commit()
 

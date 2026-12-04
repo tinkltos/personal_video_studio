@@ -300,6 +300,8 @@ def create_default_image_workflow() -> Dict[str, Any]:
                 "seed": "seed",
                 "steps": "steps",
                 "cfg": "cfg",
+                "sampler_name": "sampler_name",
+                "scheduler": "scheduler",
             },
         },
         "prompt": {

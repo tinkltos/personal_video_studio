@@ -136,7 +136,7 @@ export interface GenerationParams {
   sceneId?: number;
   workflowId: string;
   prompt?: string;
-  negativePrompt?: string;
+  negativePrompt?: string | null;  // null = system default, "" = explicit empty
   characterId?: number;
   width?: number;
   height?: number;
@@ -145,6 +145,12 @@ export interface GenerationParams {
   steps?: number;
   cfg?: number;
   seed?: number;
+  // WAN-specific advanced parameters
+  shift?: number;
+  samplerName?: string;
+  scheduler?: string;
+  randomizeSeed?: boolean;
+  resolutionPreset?: string;
 }
 
 export interface ApiResponse<T> {
