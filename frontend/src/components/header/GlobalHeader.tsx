@@ -121,7 +121,7 @@ export const GlobalHeader: React.FC<GlobalHeaderProps> = ({ onMenuClick }) => {
       >
         {/* Left side - Menu button and logo */}
         <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, minWidth: 0, flexShrink: 0 }}>
-          <IconButton
+          {/* <IconButton
             color="inherit"
             aria-label="Open drawer"
             onClick={onMenuClick}
@@ -150,7 +150,7 @@ export const GlobalHeader: React.FC<GlobalHeaderProps> = ({ onMenuClick }) => {
           >
             <span style={{ color: '#6366f1' }}>🎬</span>
             Local AI Video Studio
-          </Typography>
+          </Typography> */}
         </Box>
 
         {/* Center - Project selector */}
