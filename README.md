@@ -1,273 +1,252 @@
 # Local AI Video Studio
 
-> **⚠️ This README has been moved to [docs/README.md](docs/README.md)**
+Локальная студия для генерации видео: Mac (UI + backend) подключается к
+ComfyUI на GPU-сервере по сети. Проекты, персонажи, сцены и сториборд живут в
+SQLite; рендер выполняет Wan 2.2 TI2V-5B на удалённом ComfyUI.
+
+> **📚 Полная документация — в [docs/](docs/README.md)**
 
 ---
 
-## Quick Links
+## Быстрый старт
 
-- **[📖 Full Documentation](docs/README.md)** — Project overview and setup
-- **[🏗️ Architecture](docs/ARCHITECTURE.md)** — System architecture
-- **[📊 Implementation Status](docs/IMPLEMENTATION_STATUS.md)** — Current status
-- **[🎬 First Video Readiness](docs/FIRST_VIDEO_READINESS.md)** — First video audit
+### Требования
 
----
+| Что | Версия | Как проверить |
+|-----|--------|---------------|
+| Python | 3.14+ | `python3 --version` |
+| Node.js | 18+ | `node --version` |
+| FFmpeg | любая свежая | `ffmpeg -version` |
+| ComfyUI | запущен и доступен по сети | `curl http://<host>:8188/system_stats` |
 
-## Project Status
-
-**Status:** `BLOCKED` — Requires ComfyUI models installation
-
-### Current State
-
-| Component | Status | Notes |
-|-----------|--------|-------|
-| Backend | ✅ 100% | All API endpoints working |
-| Frontend | ✅ 100% | All pages and components working |
-| Database | ✅ 100% | SQLite with 15 projects, 11 characters, 9 scenes |
-| ComfyUI Integration | ⚠️ 80% | Server online, no models installed |
-| Documentation | ✅ 100% | Centralized in `docs/` |
-
----
-
-## Quick Start
-
-### Prerequisites
-
-- Python 3.11+
-- Node.js 18+
-- FFmpeg
-- ComfyUI server (192.168.0.108:8188)
-
-### Installation
-
-See [docs/README.md](docs/README.md) for detailed setup instructions.
-
-### Running the Application
+Зависимости Python ставятся один раз:
 
 ```bash
-# Terminal 1 — Frontend
-cd frontend
-npm run dev
-
-# Terminal 2 — Backend
-cd src/local_ai_video_studio
-uvicorn app:app --reload --host 0.0.0.0 --port 8000
-
-# Terminal 3 — ComfyUI Server
-# On remote server 192.168.0.108
-python main.py --listen 192.168.0.108 --port 8188
+python3 -m venv venv
+./venv/bin/pip install -r requirements.txt
 ```
 
----
-
-## Features
-
-### Stage A: Planning & Scripting
-- ✅ Project management
-- ✅ Scene planning
-- ✅ Script management
-
-### Stage B: Character Design
-- ✅ Character creation
-- ✅ Reference image upload
-- ✅ Visual style definition
-
-### Stage C: Scene Setup
-- ✅ Scene creation
-- ✅ Storyboard management
-- ✅ Character assignment
-
-### Stage D: Asset Generation
-- ⚠️ Image generation (requires ComfyUI models)
-- ⚠️ Video generation (requires ComfyUI models)
-
-### Stage E: Video Production
-- ⚠️ Video generation (requires ComfyUI models)
-- ✅ Reference video management
-
-### Stage F: Post-Processing
-- ✅ Thumbnail generation
-- ✅ Video processing (FFmpeg)
-- ✅ Frame extraction
-
-### Stage G: Review & Export
-- ✅ Media gallery
-- ✅ Generation queue
-- ✅ Export functionality
-
----
-
-## Project Structure
-
-```
-local-ai-video-studio/
-├── frontend/                 # React frontend
-│   ├── src/
-│   │   ├── pages/           # Application pages
-│   │   ├── components/      # Reusable components
-│   │   ├── api/             # API client
-│   │   └── store/           # Redux Toolkit
-│   └── package.json
-│
-├── src/
-│   └── local_ai_video_studio/  # Backend (FastAPI)
-│       ├── api/              # API endpoints
-│       ├── workflows/        # ComfyUI workflows
-│       ├── database.py       # Database models
-│       ├── comfyui_adapter.py  # ComfyUI integration
-│       └── media_processor.py  # Media processing
-│
-├── media/                    # Media storage (gitignored)
-├── docs/                     # Documentation
-└── local_ai_video_studio.db  # SQLite database
-```
-
----
-
-## API Documentation
-
-### Base URL
-- Development: `http://localhost:8000/api`
-- Production: `http://your-server.com/api`
-
-### Endpoints
-
-#### Projects
-- `POST /api/projects` — Create project
-- `GET /api/projects` — List projects
-- `GET /api/projects/{id}` — Get project
-- `PUT /api/projects/{id}` — Update project
-- `DELETE /api/projects/{id}` — Delete project
-
-#### Characters
-- `POST /api/characters` — Create character
-- `GET /api/characters` — List characters
-- `GET /api/characters/{id}` — Get character
-- `PUT /api/characters/{id}` — Update character
-- `DELETE /api/characters/{id}` — Delete character
-
-#### Scenes
-- `POST /api/scenes` — Create scene
-- `GET /api/scenes` — List scenes
-- `GET /api/scenes/{id}` — Get scene
-- `PUT /api/scenes/{id}` — Update scene
-- `DELETE /api/scenes/{id}` — Delete scene
-
-#### Generation
-- `POST /api/generation/jobs` — Create generation job
-- `GET /api/generation/jobs` — List jobs
-- `GET /api/generation/jobs/{id}` — Get job
-
-#### Media
-- `GET /api/media/gallery` — List media
-- `GET /api/media/gallery/{id}` — Get media
-
-#### ComfyUI
-- `GET /api/comfyui/health` — Health check
-- `GET /api/comfyui/system_stats` — System stats
-- `POST /api/comfyui/prompt` — Submit prompt
-
-**Full API docs:** `http://localhost:8000/docs`
-
----
-
-## Configuration
-
-### Environment Variables
-
-See [.env.example](.env.example) for all configuration options.
+`requirements.txt` не входит в репозиторий — сформируйте его из `pyproject.toml`:
 
 ```bash
-# Backend
-BACKEND_PORT=8000
-DATABASE_URL=sqlite:///./local_ai_video_studio.db
+sed -n '/^dependencies = \[/,/^\]/p' pyproject.toml \
+  | grep -o '"[a-zA-Z0-9_.-]*>=[^"]*"' | tr -d '"' > requirements.txt
+```
 
-# ComfyUI
-COMFYUI_BASE_URL=http://192.168.0.108:8188
-COMFYUI_TIMEOUT=60
-COMFYUI_RETRIES=3
+В этом рабочем дереве `venv/` и `frontend/node_modules` уже настроены. При
+чистном клонировании `start.sh` сам вызовет `npm install` для frontend.
+
+### Запуск одной командой
+
+```bash
+./start.sh
+```
+
+Откройте **http://localhost:5173**. Всё: backend и frontend поднимаются в фоне,
+пишут логи в `logs/`, и переживают закрытие терминала.
+
+```
+==> starting Local AI Video Studio
+  starting backend :8000
+  backend ready -> http://localhost:8000/api/comfyui/status
+  starting frontend :5173
+  frontend ready -> http://localhost:5173/
+
+  Ready.
+    UI       http://localhost:5173
+    API docs http://localhost:8000/docs
+```
+
+### Остальные команды
+
+| Команда | Что делает |
+|---------|------------|
+| `./start.sh` | запустить backend + frontend |
+| `./start.sh --status` | показать, что живо (по реальным портам) |
+| `./start.sh --stop` | остановить оба |
+| `./start.sh --restart` | стоп, затем старт |
+| `./start.sh --backend` | только backend |
+| `./start.sh --frontend` | только frontend |
+
+Порты можно переназначить без правки скрипта:
+
+```bash
+BACKEND_PORT=8001 FRONTEND_PORT=5174 ./start.sh
+```
+
+---
+
+## Первая генерация
+
+1. **Projects** → `+ New Project`.
+2. **Characters** → `+ New Character`, загрузите 1–3 фото персонажа
+   (`Choose images`) → `Create`.
+   > Референсы автоматически проходят pad-to-fit: портрет 1166×1349
+   > вписывается в 832×480 **без обрезки**. Раньше применялся center-crop,
+   > который оставлял от персонажа ~50% высоты — это и было источником
+   > артефактов идентичности.
+3. **Storyboard** → `+ New Scene`, опишите сцену, выберите персонажа → `Create`.
+4. **Configuration** → выберите проект, сцену и персонажа. Проверьте
+   **832×480 / 49 кадров** → `Submit Generation`.
+5. **Queue** — следите за статусом (`running` → `completed`).
+6. **Media Gallery** — готовое видео с превью и кнопкой Download.
+
+### Почему именно 832×480
+
+Измерено на живом сервере (ComfyUI 0.46.0, `wan2.2_ti2v_5B_fp16`, RTX 5070
+12GB) при фиксированных промпт/seed/длина/steps — доля чистых кадров:
+
+| Разрешение | Seeds 0 / 7 / 42 | Чистых |
+|------------|------------------|--------|
+| 256×256    | шум / шум / шум  | 0/3 |
+| 512×288    | шум / шум / шум  | 0/3 |
+| 576×320    | шум / чисто / шум | 2/3 |
+| **832×480** | **чисто / чисто / чисто** | **3/3** |
+
+Поэтому пресеты ниже 480p убраны из кода, а дефолт установлен в 832×480 и в
+backend, и во frontend — чтобы форма не предлагала то, что backend не одобряет.
+Доступные пресеты: `832x480`, `960x544`, `1280x704`.
+
+---
+
+## Диагностика ComfyUI
+
+Если нужно проверить пайплайн вручную, минуя UI:
+
+```bash
+PYTHONPATH=$PWD/src venv/bin/python wan22_probe.py smoke          # t2v, 5 кадров
+PYTHONPATH=$PWD/src venv/bin/python wan22_probe.py ref            # с референсом
+PYTHONPATH=$PWD/src venv/bin/python wan22_probe.py ref --length 81 --steps 20
+```
+
+Скрипт строит workflow **тем же** билдером, что и приложение, поэтому не может
+разойтись с реальной отправкой. Результат последнего прогона: `status success`,
+ноль Wan 2.1-нод, VRAM-пик ~12.4GB.
+
+Коды возврата: `0` success, `2` невалидная длина/нет референса, `3` ComfyUI
+отклонил submit, `4` prompt не завершился за отведённое время.
+
+---
+
+## Тесты
+
+```bash
+# Backend (55 тестов)
+PYTHONPATH=$PWD/src venv/bin/python -m pytest tests/ -q
+
+# Frontend (45 тестов)
+cd frontend && npx --no-install vitest run
+
+# Типы и сборка
+cd frontend && npx --no-install tsc --noEmit && npm run build
+```
+
+Актуальный статус: **55 passed** (pytest), **45 passed** (vitest), `tsc --noEmit`
+чист, `vite build` успешен.
+
+---
+
+## API
+
+Base URL: `http://localhost:8000/api`. Интерактивные документы —
+**http://localhost:8000/docs**.
+
+| Группа | Эндпоинты |
+|--------|-----------|
+| Projects | `GET/POST /projects` · `GET/PUT/DELETE /projects/{id}` · `GET/POST /projects/{id}/scenes` · `GET/POST /projects/{id}/characters` · `GET/POST /projects/{id}/generation-jobs` · `GET/POST /projects/{id}/reference-photos` · `GET/POST /projects/{id}/reference-videos` |
+| Characters | `GET /characters` · `GET/PUT/DELETE /characters/{id}` · `GET/POST /characters/{id}/references` · `DELETE /characters/{id}/references/{ref_id}` |
+| Scenes | `GET/PUT/DELETE /scenes/{id}` |
+| Generation | `GET /generation-jobs/{id}` · `GET /generation-jobs/{id}/cancel` |
+| Media | `GET /media` · `GET/DELETE /media/{id}` · `GET /media/{id}/download` |
+| ComfyUI | `GET /comfyui/status` · `POST /comfyui/generate` · `GET /comfyui/object_info` · `GET /comfyui/result/{job_id}` · `GET /comfyui/stats` |
+| Workflows | `GET /workflows` · `GET /workflows/{id}` |
+| Reference videos | `DELETE /reference-videos/{id}` |
+
+> Сцен и персонажей как глобальных коллекций `GET /scenes` / `GET /characters`
+> **не существует** — они всегда scoped по проекту. Frontend-клиент агрегирует
+> их по всем проектам, когда проект не выбран.
+
+---
+
+## Конфигурация
+
+Файл `.env` в корне репозитория. **Не пересоздавайте и не коммитьте его** —
+он уже настроен под ваш ComfyUI. Пример контракта: [.env.example](.env.example).
+
+| Переменная | По умолчанию | Смысл |
+|------------|--------------|-------|
+| `COMFYUI_BASE_URL` | `http://localhost:8188` | адрес GPU-сервера |
+| `COMFYUI_TIMEOUT` | `300` | таймаут запроса к ComfyUI |
+| `DATABASE_URL` | `sqlite+aiosqlite:///./local_ai_video_studio.db` | БД |
+| `BACKEND_PORT` | `8000` | порт backend |
+| `MEDIA_ROOT` | `./media` | хранилище медиа |
+| `FRONTEND_URL` | `http://localhost:5173` | CORS origin |
+| `FFMPEG_PATH` / `FFPROBE_PATH` | `ffmpeg` / `ffprobe` | пути к ffmpeg |
+
+Проверить связь с ComfyUI:
+
+```bash
+curl http://192.168.0.108:8188/system_stats
 ```
 
 ---
 
 ## Troubleshooting
 
-### Backend won't start
+**Порт занят**
 ```bash
-# Check port
-lsof -i :8000
+./start.sh --status          # кто держит 8000 / 5173
+lsof -nP -iTCP:8000 -sTCP:LISTEN
+./start.sh --restart
+```
 
-# Check logs
+**Backend не встаёт**
+```bash
 tail -n 50 logs/backend.log
 ```
+Частая причина — отключённый ComfyUI; проверяйте
+`curl http://<host>:8188/system_stats`.
 
-### ComfyUI connection fails
-```bash
-# Test connection
-curl http://192.168.0.108:8188/system_stats
-```
+**Frontend не встаёт / `npm error ENOENT package.json`**
+`npm run dev` обязан запускаться из `frontend/`. `start.sh` делает это сам — не
+запускайте npm из корня репозитория.
 
-### Frontend can't connect to backend
-```bash
-# Check backend is running
-curl http://localhost:8000/api/health
-```
+**«Failed to load generation queue»**
+Страница Queue берёт задания через `/projects/{id}/generation-jobs`.
+Убедитесь, что backend отвечает: `curl localhost:8000/api/projects`.
+
+**Генерация завершается, но видео нет в галерее**
+Проверьте `logs/backend.log` на предмет ошибок скачивания результата с ComfyUI.
+Отправленный payload всегда сохраняется в `logs/wan22_payload_<prompt_id>.json` —
+это первый артефакт, который стоит посмотреть.
 
 ---
 
-## Recent Updates
+## Структура
 
-### December 3, 2026
-
-- ✅ Fixed MUI theme errors (`borderRadius` and `elevation`)
-- ✅ Resolved API client integration issues in `ProjectContext`
-- ✅ Improved sidebar navigation with grouped categories
-- ✅ Enhanced global header with project context and ComfyUI status
-- ✅ Fixed `useLocalStorage` hook call in `ProjectContext`
-- ✅ All console errors resolved, application running smoothly
-
-### Running Tests
-
-```bash
-# Backend tests
-pytest src/local_ai_video_studio/tests/
-
-# Frontend tests
-cd frontend
-npm test
 ```
-
-### Code Style
-
-```bash
-# Backend
-black src/local_ai_video_studio
-isort src/local_ai_video_studio
-
-# Frontend
-cd frontend
-npm run lint
+local-ai-video-studio/
+├── start.sh                 # запуск всего одной командой
+├── wan22_probe.py           # диагностика ComfyUI-пайплайна
+├── pyproject.toml
+├── frontend/                # React + Vite + MUI
+│   ├── src/pages/           # страницы приложения
+│   ├── src/components/      # UI-компоненты
+│   └── src/api/             # API-клиент
+├── src/local_ai_video_studio/
+│   ├── app.py               # точка входа FastAPI
+│   ├── api/routes.py        # эндпоинты
+│   ├── workflows/           # билдеры ComfyUI-workflow
+│   ├── comfyui_adapter.py   # интеграция с ComfyUI
+│   ├── media_processor.py   # pad-to-fit, превью, ffmpeg
+│   └── generation_worker.py # фоновый воркер генерации
+├── tests/                   # pytest (55)
+├── media/                   # медиа пользователя (gitignored)
+├── logs/                    # логи + payload'ы сабмитов (gitignored)
+└── local_ai_video_studio.db # SQLite (gitignored, НЕ пересоздавать)
 ```
 
 ---
 
-## Contributing
-
-See [docs/README.md](docs/README.md) for contribution guidelines.
-
----
-
-## License
-
-See [docs/README.md](docs/README.md) for license information.
-
----
-
-## Contact
-
-See [docs/README.md](docs/README.md) for contact information.
-
----
-
-**Last Updated:** December 3, 2026  
-**Version:** 1.0
+**Последнее обновление:** December 4, 2026
+**Версия:** 1.1
