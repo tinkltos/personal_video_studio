@@ -237,8 +237,10 @@ describe('GenerationConfiguration', () => {
       workflowId: 'wan22_ti2v',
       prompt: 'Test prompt',
       characterId: 7,
-      width: 704,
-      height: 384,
+      // 832x480 is the only resolution measured 3/3 clean on the live server;
+      // the form must not fall back to a sub-480p size the UI used to hardcode.
+      width: 832,
+      height: 480,
       length: 49,
     });
 
