@@ -72,8 +72,8 @@ class TestWorkflowBuilder:
         desc = describe_workflow(wf)
         
         assert desc["mode"] == "text-to-video"
-        assert desc["width"] == 704
-        assert desc["height"] == 384
+        assert desc["width"] == 832
+        assert desc["height"] == 480
         assert desc["length"] == 49
         assert desc["reference_images"] == []
         assert desc["has_references"] == False

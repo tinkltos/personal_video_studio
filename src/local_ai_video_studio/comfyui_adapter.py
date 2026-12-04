@@ -254,7 +254,12 @@ class ComfyUIAdapter:
                     # Persist the exact prompt that was accepted by ComfyUI,
                     # keyed by the real prompt_id so submissions never collide.
                     try:
-                        log_dir = Path(__file__).parent.parent.parent.parent / "logs"
+                        # Walk up to the repo root (the parent of the package
+                        # dir) instead of a fixed number of `parent` hops: the
+                        # flat `src/local_ai_video_studio` layout means that
+                        # path depends on where the checkout lives, and in a
+                        # git worktree the 4-hop version escaped the root.
+                        log_dir = Path(__file__).resolve().parent.parent.parent / "logs"
                         log_dir.mkdir(parents=True, exist_ok=True)
                         log_file_path = log_dir / f"wan22_payload_{prompt_id}.json"
                         with open(log_file_path, "w") as f:

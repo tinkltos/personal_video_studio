@@ -39,18 +39,23 @@ UNET_MODEL = "wan2.2_ti2v_5B_fp16.safetensors"
 TEXT_ENCODER = "umt5_xxl_fp8_e4m3fn_scaled.safetensors"
 VAE_MODEL = "wan2.2_vae.safetensors"
 
-# Resolution presets honoured by TI2V-5B (multples of 32).
+# Resolution presets honoured by TI2V-5B (multiples of 32).
+#
+# Measured on ComfyUI 0.46.0 + wan2.2_ti2v_5B_fp16 (RTX 5070 12 GB): sub-480p
+# resolutions are unstable — identical prompts/seeds repeatedly produced
+# posterised, banded output (576x320, 512x288, 256x256 showed it most; some
+# runs at 576x320 were clean, others at the same seed were not). From 480p up
+# the same prompts and seeds rendered cleanly every time. Only 480p..1080p is
+# therefore offered, with 832x480 (the resolution every verified clean run
+# used) as the default.
 RESOLUTION_PRESETS: Dict[str, Dict[str, int]] = {
-    "576x320": {"width": 576, "height": 320},
-    "640x352": {"width": 640, "height": 352},
-    "704x384": {"width": 704, "height": 384},
     "832x480": {"width": 832, "height": 480},
     "960x544": {"width": 960, "height": 544},
     "1280x704": {"width": 1280, "height": 704},
 }
 
-DEFAULT_WIDTH = 704
-DEFAULT_HEIGHT = 384
+DEFAULT_WIDTH = 832
+DEFAULT_HEIGHT = 480
 DEFAULT_LENGTH = 49          # frames (4n+1 form for Wan temporal VAE)
 DEFAULT_FPS = 16.0
 DEFAULT_STEPS = 20

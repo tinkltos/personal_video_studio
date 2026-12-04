@@ -1622,8 +1622,10 @@ async def trigger_comfyui_generation(
     workflow_id: str = Form(...),
     prompt: Optional[str] = Form(""),
     seed: Optional[int] = Form(0),
-    width: Optional[int] = Form(512),
-    height: Optional[int] = Form(512),
+    # 832x480 (480p) is the smallest size TI2V-5B renders reliably; smaller
+    # payloads were measured to produce posterised/banded frames.
+    width: Optional[int] = Form(DEFAULT_WIDTH),
+    height: Optional[int] = Form(DEFAULT_HEIGHT),
 ):
     """Trigger a ComfyUI generation job"""
     try:

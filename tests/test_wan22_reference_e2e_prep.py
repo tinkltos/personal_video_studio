@@ -105,7 +105,8 @@ async def test_reference_is_padded_not_cropped_before_submission(
     submitted = Image.open(saved).convert("RGB")
 
     # Prepared for the default target resolution.
-    assert submitted.size == (704, 384), submitted.size
+    # 480p is the smallest size TI2V-5B renders reliably.
+    assert submitted.size == (832, 480), submitted.size
 
     # The whole reference must survive: pad-to-fit never removes rows or
     # columns, so a 1166x1349 portrait keeps its full height ratio.
@@ -113,8 +114,8 @@ async def test_reference_is_padded_not_cropped_before_submission(
     # pad-to-fit scales by the *limiting* axis: a tall reference is scaled
     # to the target height and the leftover width becomes padding, so the
     # full height of the portrait survives (the old crop lost half of it).
-    expected_scaled_height = 384
-    expected_scaled_width = round(1166 * 384 / 1349)
+    expected_scaled_height = 480
+    expected_scaled_width = round(1166 * 480 / 1349)
 
     # Non-padding rows must still contain the reference colour, i.e. content
     # from the *whole* original image, not only a central band.

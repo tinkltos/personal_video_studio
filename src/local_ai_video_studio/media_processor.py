@@ -578,7 +578,8 @@ def prepare_reference_for_conditioning(
             # Check for multi-panel images
             panels = detect_multi_panel_image(source_path)
 
-            # Save with quality for JPEG
+            # quality is only meaningful for JPEG; passing it to the PNG
+            # encoder is ignored and emits no compression at all.
             save_kwargs = {"quality": 95} if out_format == "JPEG" else {}
             output_img.save(out_path, format=out_format, **save_kwargs)
 
