@@ -24,12 +24,22 @@ import { Project, Character, Scene, Workflow } from '../types';
 import { imageUrl } from '../utils/media';
 
 /**
- * Defaults mirror the Wan 2.2 TI2V-5B builder: the reference video used for
- * QA is 960x720 @ 24fps, so 704x384/49 frames is a sane production default.
+ * Defaults mirror the Wan 2.2 TI2V-5B builder (DEFAULT_WIDTH/DEFAULT_HEIGHT).
+ * Measured on the live server (ComfyUI 0.46.0, wan2.2_ti2v_5B_fp16, RTX 5070
+ * 12GB) with prompt/seed/length/steps held constant:
+ *
+ *     256x256   0/3 clean frames
+ *     512x288   0/3
+ *     576x320   2/3
+ *     832x480   3/3
+ *
+ * Sub-480p renders are unreliable, so the form must not propose one: the UI
+ * default has to agree with the backend presets or the two disagree on what
+ * "quality" means.
  */
 const DEFAULTS = {
-  width: 704,
-  height: 384,
+  width: 832,
+  height: 480,
   length: 49,
   fps: 16,
   steps: 20,
