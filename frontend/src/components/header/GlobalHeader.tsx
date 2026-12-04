@@ -2,20 +2,13 @@ import * as React from 'react';
 import {
   AppBar,
   Toolbar,
-  Typography,
   IconButton,
   Chip,
   Avatar,
   Box,
-  Menu,
-  MenuItem,
-  ListItemIcon,
-  Divider,
+  Tooltip,
 } from '@mui/material';
 import {
-  Dashboard as DashboardIcon,
-  Settings as SettingsIcon,
-  Logout as LogoutIcon,
   AccountCircle as AccountIcon,
 } from '@mui/icons-material';
 import { useState, useEffect } from 'react';
@@ -26,13 +19,11 @@ import { api } from '../../api/client';
 import { HEADER_HEIGHT } from '../layout/AppShell';
 
 export type GlobalHeaderProps = {
-  onMenuClick?: () => void;
   isSidebarCollapsed?: boolean;
 };
 
-export const GlobalHeader: React.FC<GlobalHeaderProps> = ({ onMenuClick }) => {
+export const GlobalHeader: React.FC<GlobalHeaderProps> = () => {
   const { projects, currentProject } = useProject();
-  const [anchorEl, setAnchorEl] = useState<null | HTMLElement>(null);
   const [comfyuiStatus, setComfyuiStatus] = useState<'connected' | 'disconnected' | 'unknown'>('unknown');
   const [queueCount, setQueueCount] = useState(0);
   const navigate = useNavigate();
@@ -77,18 +68,6 @@ export const GlobalHeader: React.FC<GlobalHeaderProps> = ({ onMenuClick }) => {
 
     return () => clearInterval(interval);
   }, []);
-
-  const handleProfileMenuOpen = (event: React.MouseEvent<HTMLElement>) => {
-    setAnchorEl(event.currentTarget);
-  };
-
-  const handleProfileMenuClose = () => {
-    setAnchorEl(null);
-  };
-
-  const handleLogout = () => {
-    handleProfileMenuClose();
-  };
 
   return (
     <AppBar
@@ -224,48 +203,24 @@ export const GlobalHeader: React.FC<GlobalHeaderProps> = ({ onMenuClick }) => {
             />
           )}
 
-          {/* Profile */}
-          <IconButton
-            size="large"
-            edge="end"
-            color="inherit"
-            onClick={handleProfileMenuOpen}
-            sx={{ p: 0.5, flexShrink: 0 }}
-          >
-            <Avatar sx={{ width: 32, height: 32, bgcolor: '#6366f1' }}>
-              <AccountIcon />
-            </Avatar>
-          </IconButton>
-
-          <Menu
-            anchorEl={anchorEl}
-            open={Boolean(anchorEl)}
-            onClose={handleProfileMenuClose}
-            PaperProps={{
-              elevation: 0,
-              sx: {
-                overflow: 'visible',
-                filter: 'drop-shadow(0px 2px 8px rgba(0, 0, 0, 0.32))',
-                mt: 1.5,
-              },
-            }}
-            transformOrigin={{ horizontal: 'right', vertical: 'top' }}
-            anchorOrigin={{ horizontal: 'right', vertical: 'bottom' }}
-          >
-            <MenuItem onClick={() => { handleProfileMenuClose(); navigate('/settings'); }}>
-              <ListItemIcon>
-                <SettingsIcon fontSize="small" />
-              </ListItemIcon>
-              Settings
-            </MenuItem>
-            <Divider />
-            <MenuItem onClick={handleLogout}>
-              <ListItemIcon>
-                <LogoutIcon fontSize="small" />
-              </ListItemIcon>
-              Logout
-            </MenuItem>
-          </Menu>
+          {/* Profile: opens the project switcher, which is the only place
+              the old account menu went that had a route. Its Settings/Logout
+              items pointed at /settings (no route) and at a logout with no
+              auth behind it, so both just produced a blank page. */}
+          <Tooltip title={currentProject ? `Project: ${currentProject.name}` : 'Select project'}>
+            <IconButton
+              size="large"
+              edge="end"
+              color="inherit"
+              onClick={() => navigate('/projects')}
+              aria-label="Switch project"
+              sx={{ p: 0.5, flexShrink: 0 }}
+            >
+              <Avatar sx={{ width: 32, height: 32, bgcolor: '#6366f1' }}>
+                <AccountIcon />
+              </Avatar>
+            </IconButton>
+          </Tooltip>
         </Box>
       </Toolbar>
     </AppBar>

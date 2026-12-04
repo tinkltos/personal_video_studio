@@ -120,7 +120,7 @@ export const AppShell: React.FC<AppShellProps> = ({ children }) => {
       <CssBaseline />
 
       {/* Global Header - always above the sidebar, never covered by it */}
-      <GlobalHeader onMenuClick={handleDrawerToggle} isSidebarCollapsed={isCollapsed} />
+      <GlobalHeader isSidebarCollapsed={isCollapsed} />
 
       {/* Sidebar - Desktop */}
       <Box

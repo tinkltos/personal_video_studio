@@ -27,9 +27,11 @@ import {
 import { api } from '../api/client';
 import { GenerationJob } from '../types';
 import { useNavigate } from 'react-router-dom';
+import { useProject } from '../context/ProjectContext';
 
 export default function GenerationQueue() {
   const navigate = useNavigate();
+  const { currentProject } = useProject();
   const [jobs, setJobs] = useState<GenerationJob[]>([]);
   const [loading, setLoading] = useState<boolean>(true);
   const [error, setError] = useState<string | null>(null);
@@ -39,20 +41,38 @@ export default function GenerationQueue() {
     // Poll for updates
     const interval = setInterval(loadData, 5000);
     return () => clearInterval(interval);
-  }, []);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [currentProject?.id]);
 
   const loadData = async () => {
     try {
       setLoading(true);
       setError(null);
 
-      // Fetch all jobs from the system
-      const response = await fetch('http://localhost:8000/api/jobs');
-      if (!response.ok) {
-        throw new Error('Failed to load jobs');
+      // The backend exposes generation jobs per project; there is no global
+      // /api/jobs route. Prefer the project the user selected, and fall back
+      // to every project so the queue is never silently empty.
+      const projectIds: number[] = [];
+      if (currentProject) {
+        projectIds.push(currentProject.id);
+      } else {
+        const projects = await api.listProjects();
+        projectIds.push(...projects.map((p) => p.id));
       }
-      const jobsResponse = (await response.json()) as unknown[];
-      setJobs(jobsResponse as GenerationJob[]);
+
+      if (projectIds.length === 0) {
+        setJobs([]);
+        return;
+      }
+
+      const perProject = await Promise.all(
+        projectIds.map((id) => api.listGenerationJobs(id).catch(() => []))
+      );
+      // Newest first; a job id is monotonic across projects.
+      const merged = perProject
+        .flat()
+        .sort((a, b) => (b.id ?? 0) - (a.id ?? 0));
+      setJobs(merged);
     } catch (err) {
       setError('Failed to load generation queue');
       console.error(err);

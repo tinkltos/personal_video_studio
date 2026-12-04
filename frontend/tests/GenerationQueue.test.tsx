@@ -1,5 +1,9 @@
 /**
  * Tests for GenerationQueue component
+ *
+ * The page no longer calls a non-existent `GET /api/jobs` endpoint: it asks the
+ * api client for the projects it should read and then loads each project's
+ * generation jobs (the route that actually exists on the backend).
  */
 
 import React from 'react';
@@ -14,32 +18,41 @@ function Wrapper({ children }: { children: React.ReactNode }) {
   return <BrowserRouter>{children}</BrowserRouter>;
 }
 
-describe('GenerationQueue', () => {
-  let originalFetch: typeof global.fetch;
+const JOB = (over: Record<string, unknown> = {}) => ({
+  id: 1,
+  project_id: 10,
+  scene_id: null,
+  workflow_id: 'wan22_ti2v',
+  prompt: 'Test prompt',
+  status: 'queued',
+  progress: 0,
+  error_message: null,
+  comfyui_prompt_id: null,
+  created_at: new Date().toISOString(),
+  ...over,
+});
 
+describe('GenerationQueue', () => {
   // Helper to create a mock response
-  const createMockResponse = (data: unknown) => ({
-    ok: true,
-    json: async () => data,
-  });
+    /** Point the page at one project and one set of jobs. */
+  const mockJobs = (jobs: unknown[], projects: unknown[] = [{ id: 10, name: 'P' }]) => {
+    vi.spyOn(apiClient.api, 'listProjects').mockResolvedValue(projects as never);
+    vi.spyOn(apiClient.api, 'listGenerationJobs').mockImplementation(
+      (() => Promise.resolve(jobs)) as never
+    );
+  };
 
   beforeEach(() => {
-    vi.clearAllMocks();
-    // Store original fetch
-    originalFetch = global.fetch;
-  });
-
-  afterEach(() => {
-    // Restore original fetch
-    if (originalFetch) {
-      global.fetch = originalFetch;
-    }
+    vi.restoreAllMocks();
   });
 
   it('should render loading state', () => {
-    // Mock fetch to never resolve
-    global.fetch = vi.fn().mockImplementation(
-      () => new Promise(() => {}) // Never resolves
+    vi.spyOn(apiClient.api, 'listProjects').mockImplementation(
+      () => new Promise(() => {}) as never
+    );
+
+    vi.spyOn(apiClient.api, 'listGenerationJobs').mockImplementation(
+      () => new Promise(() => {}) as never
     );
 
     render(<GenerationQueue />, { wrapper: Wrapper });
@@ -47,9 +60,8 @@ describe('GenerationQueue', () => {
   });
 
   it('should render error state when API fails', async () => {
-    global.fetch = vi.fn().mockRejectedValue(
-      new Error('Failed to load jobs')
-    );
+    vi.spyOn(apiClient.api, 'listProjects').mockRejectedValue(new Error('network down'));
+    vi.spyOn(apiClient.api, 'listGenerationJobs').mockRejectedValue(new Error('network down'));
 
     render(<GenerationQueue />, { wrapper: Wrapper });
 
@@ -69,7 +81,7 @@ describe('GenerationQueue', () => {
         created_at: new Date().toISOString(),
       },
     ];
-    global.fetch = vi.fn().mockResolvedValue(createMockResponse(mockData));
+    mockJobs(mockData)
 
     render(<GenerationQueue />, { wrapper: Wrapper });
 
@@ -89,7 +101,7 @@ describe('GenerationQueue', () => {
 
   it('should have New Generation button that navigates to configuration page', async () => {
     const mockData = [];
-    global.fetch = vi.fn().mockResolvedValue(createMockResponse(mockData));
+    mockJobs(mockData)
 
     render(<GenerationQueue />, { wrapper: Wrapper });
 
@@ -110,7 +122,7 @@ describe('GenerationQueue', () => {
 
   it('should have Refresh button', async () => {
     const mockData = [];
-    global.fetch = vi.fn().mockResolvedValue(createMockResponse(mockData));
+    mockJobs(mockData)
 
     render(<GenerationQueue />, { wrapper: Wrapper });
 
@@ -149,7 +161,7 @@ describe('GenerationQueue', () => {
         created_at: new Date().toISOString(),
       },
     ];
-    global.fetch = vi.fn().mockResolvedValue(createMockResponse(mockData));
+    mockJobs(mockData)
 
     render(<GenerationQueue />, { wrapper: Wrapper });
 
@@ -173,7 +185,7 @@ describe('GenerationQueue', () => {
         created_at: new Date().toISOString(),
       },
     ];
-    global.fetch = vi.fn().mockResolvedValue(createMockResponse(mockData));
+    mockJobs(mockData)
 
     render(<GenerationQueue />, { wrapper: Wrapper });
 

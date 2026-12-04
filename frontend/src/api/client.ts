@@ -170,10 +170,20 @@ export const api = {
     if (projectId) {
       const response = await apiClient.get<Scene[]>(`/projects/${projectId}/scenes`);
       return response.data;
-    } else {
-      const response = await apiClient.get<Scene[]>('/scenes');
-      return response.data;
     }
+    // The backend only exposes scenes per project; there is no global
+    // `/scenes` collection route (it 404s). "All projects" therefore has to
+    // aggregate each project's scenes instead of guessing.
+    const projects = await apiClient.get<Array<{ id: number }>>('/projects');
+    const perProject = await Promise.all(
+      projects.data.map((project) =>
+        apiClient
+          .get<Scene[]>(`/projects/${project.id}/scenes`)
+          .then((r) => r.data)
+          .catch(() => [] as Scene[])
+      )
+    );
+    return perProject.flat();
   },
 
   updateScene: async (id: number, data: { projectId: number; description: string; action?: string; cameraDirection?: string; duration?: number; characters?: number[] }) => {
