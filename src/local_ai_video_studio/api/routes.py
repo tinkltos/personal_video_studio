@@ -96,17 +96,33 @@ async def upload_reference_images_to_comfyui(adapter: ComfyUIAdapter, paths: Lis
         List of ComfyUI-returned names for the uploaded images
         
     Raises:
-        HTTPException: If upload fails
+        HTTPException: If upload fails or file doesn't exist
     """
+    import logging
+    logger = logging.getLogger(__name__)
+    
     uploaded_names = []
     for path in paths:
         if not path.exists():
-            continue
+            raise HTTPException(
+                status_code=502,
+                detail=f"Reference image file not found: {path}"
+            )
         result = await adapter.upload_image(path)
         if not result.get("success"):
-            raise HTTPException(status_code=500, detail=f"Failed to upload {path}: {result.get('error', 'Unknown error')}")
+            raise HTTPException(
+                status_code=502,
+                detail=f"Failed to upload {path} to ComfyUI: {result.get('error', 'Unknown error')}"
+            )
         data = result.get("data", {})
-        uploaded_names.append(data.get("name", str(path.name)))
+        name = data.get("name")
+        if not name:
+            raise HTTPException(
+                status_code=502,
+                detail=f"ComfyUI upload returned invalid response for {path}: {data}"
+            )
+        uploaded_names.append(name)
+        logger.debug(f"Uploaded reference image: {path.name} -> {name}")
     return uploaded_names
 
 
@@ -1210,24 +1226,51 @@ async def download_media(media_id: int):
 
 
 # Generation job routes
+import logging
+logger = logging.getLogger(__name__)
+
 async def _build_generation_workflow(
     job: GenerationJobCreate,
     db,
 ) -> Dict[str, Any]:
     """Build the ComfyUI prompt for a generation job.
 
-    Character reference photographs are uploaded to ComfyUI and wired into the
-    workflow so the render uses the intended identity. A character without
-    references degrades gracefully to text-to-video and records
-    ``reference_images: []``.
+    Character reference photographs are:
+    1. Checked for multi-panel patterns
+    2. Prepared with pad-to-fit to match target aspect ratio
+    3. Uploaded to ComfyUI
+    4. Wired into the workflow
+
+    A character without references degrades gracefully to text-to-video and
+    records ``reference_images: []``.
+    
+    Raises:
+        HTTPException: If character not found
     """
+    from local_ai_video_studio.workflows.wan22_ti2v import (
+        build_wan22_ti2v_workflow,
+        validate_workflow,
+        WorkflowBuildError,
+    )
+    from local_ai_video_studio.media_processor import (
+        prepare_reference_for_conditioning,
+        detect_multi_panel_image,
+    )
+    
     workflow_registry = get_workflow_registry()
     workflow = workflow_registry.get_workflow(job.workflow_id)
 
     if not workflow:
         raise HTTPException(status_code=404, detail="Workflow not found")
 
+    target_width = job.width or DEFAULT_WIDTH
+    target_height = job.height or DEFAULT_HEIGHT
+    
     reference_images: List[str] = []
+    conditioning_image: Optional[str] = None
+    ignored_reference_images: List[str] = []
+    reference_warnings: List[str] = []
+    
     character_id = job.character_id
 
     if character_id:
@@ -1248,9 +1291,68 @@ async def _build_generation_workflow(
         reference_rows = result.all()
 
         if reference_rows:
-            paths = [Path(r._asdict()["file_path"]) for r in reference_rows]
+            # Get temp directory for prepared images
+            settings = get_settings()
+            temp_dir = settings.temp_dir
+            prepared_dir = temp_dir / "prepared_references"
+            
+            raw_paths = [Path(r._asdict()["file_path"]) for r in reference_rows]
+            
+            # First, check each image for multi-panel patterns
+            panels_detected = False
+            for raw_path in raw_paths:
+                panels = detect_multi_panel_image(raw_path)
+                if len(panels) > 1:
+                    panels_detected = True
+                    reference_warnings.append(
+                        f"Reference image contains {len(panels)} detected panels "
+                        f"(multi-view/turnaround). Consider splitting into separate images."
+                    )
+            
+            if panels_detected:
+                logger.warning(f"Multi-panel references detected for character {character_id}")
+            
+            # Prepare each reference with pad-to-fit
+            prepared_paths = []
+            for raw_path in raw_paths:
+                try:
+                    result_data = prepare_reference_for_conditioning(
+                        source_path=raw_path,
+                        out_dir=prepared_dir,
+                        width=target_width,
+                        height=target_height,
+                    )
+                    prepared_paths.append(Path(result_data["path"]))
+                    
+                    if result_data.get("panels_detected"):
+                        logger.info(f"Multi-panel detection found {len(result_data['panels_detected'])} panels in {raw_path.name}")
+                except Exception as e:
+                    logger.error(f"Failed to prepare reference {raw_path}: {e}")
+                    raise HTTPException(
+                        status_code=502,
+                        detail=f"Failed to prepare reference image {raw_path.name}: {e}"
+                    )
+
+            # Upload prepared images to ComfyUI
             async with ComfyUIAdapter() as adapter:
-                reference_images = await upload_reference_images_to_comfyui(adapter, paths)
+                uploaded_names = await upload_reference_images_to_comfyui(adapter, prepared_paths)
+                reference_images = uploaded_names
+
+            # Log the processing summary
+            num_refs = len(reference_images)
+            logger.info(
+                f"Loaded {num_refs} reference{'es' if num_refs != 1 else ''} "
+                f"for conditioning image, using first one as primary"
+            )
+            
+            if num_refs > 0:
+                conditioning_image = reference_images[0]
+                if num_refs > 1:
+                    ignored_reference_images = reference_images[1:]
+                    logger.info(
+                        f"Ignoring {len(ignored_reference_images)} additional reference(s) "
+                        f"for Wan 2.2 TI2V-5B (single-start-image limitation)"
+                    )
 
     input_data: Dict[str, Any] = {
         "prompt": job.prompt,
@@ -1262,6 +1364,18 @@ async def _build_generation_workflow(
         value = getattr(job, key)
         if value is not None:
             input_data[key] = value
+
+    # Add warning metadata if any
+    if reference_warnings:
+        input_data["reference_warnings"] = reference_warnings
+    
+    # Add ignored references metadata
+    if ignored_reference_images:
+        input_data["ignored_reference_images"] = ignored_reference_images
+    
+    # Add conditioning image info
+    if conditioning_image:
+        input_data["conditioning_image"] = conditioning_image
 
     if job.workflow_id == "wan22_ti2v":
         prompt = build_wan22_ti2v_workflow(
@@ -1277,6 +1391,11 @@ async def _build_generation_workflow(
             seed=job.seed,
             filename_prefix=f"video/lavs_project_{job.project_id}",
         )
+        
+        # Validate the workflow
+        errors = validate_workflow(prompt)
+        if errors:
+            raise HTTPException(status_code=400, detail=f"Invalid workflow: {errors}")
     else:
         # Legacy template workflows: apply input mapping.
         prompt = workflow_registry.map_inputs(workflow, input_data)

@@ -363,3 +363,245 @@ class MediaProcessor:
             raise MediaProcessorError(f"Video preview creation error: {e.stderr}")
         except Exception as e:
             raise MediaProcessorError(f"Unexpected error: {str(e)}")
+
+
+def detect_multi_panel_image(
+    image_path: Path,
+    min_panel_area_ratio: float = 0.05,
+) -> List[Dict[str, Any]]:
+    """
+    Detect multi-panel/multi-view images (character turnarounds, model sheets).
+
+    Uses heuristics to detect panel-like regions:
+    - Analyzes row/column uniformity (modality)
+    - Identifies panel boundaries via grid-like patterns
+    - Returns list of bounding boxes for detected panels
+
+    Args:
+        image_path: Path to the image file
+        min_panel_area_ratio: Minimum area ratio for a valid panel (default 0.05 = 5%)
+
+    Returns:
+        List of dicts with 'bbox' (x, y, w, h) and 'center' (cx, cy) for each panel
+    """
+    from PIL import Image
+    import numpy as np
+    from collections import Counter
+
+    try:
+        with Image.open(image_path) as img:
+            # Convert to RGB if necessary (handle alpha)
+            if img.mode in ("RGBA", "PA"):
+                # For RGBA, get dominant color from RGB channels
+                rgb = np.array(img.convert("RGB"))
+            else:
+                rgb = np.array(img)
+
+            if len(rgb.shape) != 3 or rgb.shape[2] != 3:
+                return []
+
+            h, w = rgb.shape[:2]
+            pixels = rgb.reshape(-1, 3)
+
+            # Find modal (dominant) color
+            pixel_counts = Counter(map(tuple, pixels))
+            if len(pixel_counts) == 0:
+                return []
+            modal_color = np.array(pixel_counts.most_common(1)[0][0])
+            modal_threshold = 30  # Allow some variation
+
+            # Create mask of "background" pixels (close to modal color)
+            color_diff = np.abs(pixels - modal_color).sum(axis=1)
+            is_background = color_diff <= modal_threshold * 3
+
+            # Reshape back to image
+            bg_mask = is_background.reshape(h, w)
+
+            # Detect rows/columns that are predominantly background
+            row_bg_ratio = bg_mask.mean(axis=1)
+            col_bg_ratio = bg_mask.mean(axis=0)
+
+            # Find panel boundaries
+            # A panel is surrounded by background on at least 2 sides
+            row_thresholds = row_bg_ratio >= 0.6
+            col_thresholds = col_bg_ratio >= 0.6
+
+            # Find transitions
+            row_boundaries = np.where(np.diff(row_thresholds.astype(int)) != 0)[0]
+            col_boundaries = np.where(np.diff(col_thresholds.astype(int)) != 0)[0]
+
+            panels = []
+
+            # If we have clear grid structure
+            if len(row_boundaries) >= 4 and len(col_boundaries) >= 4:
+                # Extract panel regions
+                row_edges = sorted([0] + list(row_boundaries) + [h])
+                col_edges = sorted([0] + list(col_boundaries) + [w])
+
+                for i in range(len(row_edges) - 2):
+                    for j in range(len(col_edges) - 2):
+                        y1, y2 = row_edges[i], row_edges[i + 2]
+                        x1, x2 = col_edges[j], col_edges[j + 2]
+
+                        panel_h = y2 - y1
+                        panel_w = x2 - x1
+                        panel_area = panel_h * panel_w
+
+                        if panel_area >= min_panel_area_ratio * (w * h):
+                            panels.append({
+                                "bbox": (x1, y1, panel_w, panel_h),
+                                "center": (x1 + panel_w // 2, y1 + panel_h // 2),
+                                "area": panel_area,
+                            })
+
+            # Also check for simple single-panel image
+            if len(panels) == 0:
+                # Check if image has strong content (not primarily background)
+                content_ratio = 1 - bg_mask.mean()
+                if content_ratio > 0.3:
+                    # Single panel - the whole image
+                    panels.append({
+                        "bbox": (0, 0, w, h),
+                        "center": (w // 2, h // 2),
+                        "area": w * h,
+                    })
+
+            return panels
+
+    except Exception:
+        return []
+
+
+def prepare_reference_for_conditioning(
+    source_path: Path,
+    out_dir: Path,
+    width: int,
+    height: int,
+    max_bytes: int = 10 * 1024 * 1024,  # 10MB default
+) -> Dict[str, Any]:
+    """
+    Prepare a reference image for Wan 2.2 TI2V conditioning.
+
+    Applies pad-to-fit resize to match target aspect ratio without cropping.
+    Uses LANCZOS resampling and pads with dominant background color.
+
+    Args:
+        source_path: Path to the source image
+        out_dir: Output directory for the processed image
+        width: Target width
+        height: Target height
+        max_bytes: Maximum output size in bytes (default 10MB)
+
+    Returns:
+        Dict with keys:
+            - 'path': Path to the processed image
+            - 'original_size': (width, height) tuple
+            - 'mode': Image mode used
+            - 'padded': True if padding was applied
+            - 'aspect_ratio_change': Dict with 'original', 'target', 'scale_factor'
+            - 'panels_detected': List of panel bbox if multi-panel detected
+    """
+    from PIL import Image
+    import numpy as np
+    from collections import Counter
+
+    if not source_path.exists():
+        raise MediaProcessorError(f"Source image not found: {source_path}")
+
+    out_dir.mkdir(parents=True, exist_ok=True)
+
+    try:
+        with Image.open(source_path) as img:
+            original_mode = img.mode
+            original_size = img.size
+            orig_w, orig_h = original_size
+
+            # Calculate target aspect ratio
+            target_aspect = width / height
+            orig_aspect = orig_w / orig_h
+
+            aspect_changed = abs(target_aspect - orig_aspect) > 0.01
+
+            # Find dominant color for padding
+            if original_mode in ("RGBA", "PA"):
+                # For transparent images, check if there's significant alpha
+                alpha = np.array(img.split()[-1]) if img.mode == "RGBA" else None
+                has_alpha = alpha is not None and alpha.mean() < 255 * 0.9
+            else:
+                has_alpha = False
+
+            # Get RGB data for dominant color calculation
+            rgb_img = img.convert("RGB") if img.mode in ("RGBA", "PA", "P") else img
+            rgb_array = np.array(rgb_img)
+            pixels = rgb_array.reshape(-1, 3)
+
+            # Find dominant color
+            pixel_counts = Counter(map(tuple, pixels))
+            if len(pixel_counts) > 0:
+                dominant_rgb = np.array(pixel_counts.most_common(1)[0][0])
+            else:
+                dominant_rgb = np.array([255, 255, 255])
+
+            # Calculate scale factor to fit within target while preserving aspect
+            scale = min(width / orig_w, height / orig_h)
+            new_w = int(orig_w * scale)
+            new_h = int(orig_h * scale)
+
+            # Ensure dimensions are multiples of 32 for Wan
+            new_w = max(32, (new_w // 32) * 32)
+            new_h = max(32, (new_h // 32) * 32)
+
+            # Resize with LANCZOS
+            resized = img.resize((new_w, new_h), Image.Resampling.LANCZOS)
+
+            # Create output image with padding
+            if has_alpha:
+                # Preserve alpha channel
+                output_img = Image.new("RGBA", (width, height), (*dominant_rgb.tolist(), 255))
+                resized = resized.convert("RGBA")
+            else:
+                output_img = Image.new("RGB", (width, height), tuple(dominant_rgb.tolist()))
+                if resized.mode == "RGBA":
+                    resized = resized.convert("RGB")
+
+            # Center the image
+            pad_x = (width - new_w) // 2
+            pad_y = (height - new_h) // 2
+            output_img.paste(resized, (pad_x, pad_y))
+
+            # Generate output path
+            stem = source_path.stem
+            suffix = source_path.suffix.lower()
+            out_format = "PNG" if has_alpha else "JPEG"
+            out_path = out_dir / f"{stem}_padded_{width}x{height}.{out_format.lower().replace('jpeg', 'jpg')}"
+
+            # Check for multi-panel images
+            panels = detect_multi_panel_image(source_path)
+
+            # Save with quality for JPEG
+            save_kwargs = {"quality": 95} if out_format == "JPEG" else {}
+            output_img.save(out_path, format=out_format, **save_kwargs)
+
+            # Check file size
+            actual_size = out_path.stat().st_size
+            if actual_size > max_bytes and out_format != "JPEG":
+                # Save as JPEG to reduce size
+                jpeg_path = out_dir / f"{stem}_padded_{width}x{height}.jpg"
+                output_img.convert("RGB").save(jpeg_path, "JPEG", quality=85)
+                out_path = jpeg_path
+
+            return {
+                "path": str(out_path),
+                "original_size": original_size,
+                "mode": original_mode,
+                "padded": aspect_changed or (new_w != width) or (new_h != height),
+                "aspect_ratio_change": {
+                    "original": orig_aspect,
+                    "target": target_aspect,
+                    "scale_factor": scale,
+                },
+                "panels_detected": panels,
+            }
+
+    except Exception as e:
+        raise MediaProcessorError(f"Failed to prepare reference image: {str(e)}")

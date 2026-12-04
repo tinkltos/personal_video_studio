@@ -79,91 +79,121 @@ class TestWorkflowBuilder:
         assert desc["has_references"] == False
 
     def test_reference_images_wiring(self, client):
-        """T-301: Reference images wired correctly into workflow"""
+        """T-301: primary reference is promoted to the single conditioning image"""
         from local_ai_video_studio.workflows.wan22_ti2v import (
             build_wan22_ti2v_workflow,
+            build_wan22_ti2v_workflow_ext,
             validate_workflow,
         )
-        
-        # Build with reference images
+
         wf = build_wan22_ti2v_workflow(
             prompt="test",
             reference_images=["ref_a.png", "ref_b.png"],
             width=704,
             height=384,
             length=49,
-            steps=12
+            steps=12,
         )
-        
-        # Validate workflow structure
+
         errs = validate_workflow(wf)
         assert errs == [], f"Validation errors: {errs}"
-        
-        # Check LoadImage nodes exist (50 and 51 for references)
-        load_image_nodes = {k: v for k, v in wf.items() 
-                            if v.get("class_type") == "LoadImage" and k not in ["5"]}
-        assert len(load_image_nodes) >= 2, f"Expected 2+ LoadImage nodes for references, got {list(load_image_nodes.keys())}"
-        
-        # Check image values
-        images = [v.get("inputs", {}).get("image") for v in load_image_nodes.values()]
-        assert "ref_a.png" in images
-        assert "ref_b.png" in images
-        
-        # Check start_image link on latent node (when no explicit start_image)
-        assert wf["12"]["inputs"].get("start_image") is not None, "First ref should be start_image on latent"
-        
-        # Check ref_pad_image on conditioning node
-        assert wf["11"]["inputs"].get("ref_pad_image") is not None, "First ref should be ref_pad_image"
+
+        # No Wan 2.1 conditioning node may appear in a Wan 2.2 graph.
+        assert not any(
+            v.get("class_type") == "WanImageToVideo" for v in wf.values()
+        ), "WanImageToVideo (Wan 2.1, 16ch) must not be mixed into the Wan 2.2 graph"
+        assert not any(
+            v.get("class_type") == "ImageBatch" for v in wf.values()
+        ), "ImageBatch must not be used to merge references"
+
+        # The primary reference becomes the single conditioning image, loaded
+        # exactly once.
+        assert wf["12"]["inputs"]["start_image"] == ["5", 0]
+        assert wf["5"]["inputs"]["image"] == "ref_a.png"
+
+        loaded = [
+            v["inputs"]["image"]
+            for v in wf.values()
+            if v.get("class_type") == "LoadImage"
+        ]
+        assert loaded.count("ref_a.png") == 1, loaded
+
+        # The extra reference is reported, not silently dropped.
+        _, summary = build_wan22_ti2v_workflow_ext(
+            prompt="test",
+            reference_images=["ref_a.png", "ref_b.png"],
+        )
+        assert summary["conditioning_image"] == "ref_a.png"
+        assert summary["ignored_reference_images"] == ["ref_b.png"]
+
 
     def test_reference_images_with_start_image(self, client):
-        """When start_image is supplied, first ref goes to ref_pad_image only"""
+        """An explicit start_image wins over the reference list"""
         from local_ai_video_studio.workflows.wan22_ti2v import (
             build_wan22_ti2v_workflow,
             validate_workflow,
         )
-        
+
         wf = build_wan22_ti2v_workflow(
             prompt="test",
             start_image="start.png",
             reference_images=["ref_a.png", "ref_b.png"],
         )
-        
+
         errs = validate_workflow(wf)
         assert errs == [], f"Validation errors: {errs}"
-        
-        # Check that start_image is used for the explicit start image
+
+        # The explicit start_image is the image the model conditions on.
         assert wf["5"]["inputs"]["image"] == "start.png"
         assert wf["12"]["inputs"]["start_image"] == ["5", 0]
-        
-        # With two references, identity conditioning receives their combined
-        # batch (so both survive), not just the first reference.
-        batches = [k for k, v in wf.items() if v.get("class_type") == "ImageBatch"]
-        assert len(batches) == 1, "two references should be combined by one ImageBatch"
-        assert wf["11"]["inputs"]["ref_pad_image"] == [batches[0], 0]
+
+        # References are not merged into the conditioning path.
+        assert not any(
+            v.get("class_type") in ("WanImageToVideo", "ImageBatch")
+            for v in wf.values()
+        )
+
 
     def test_reference_images_multiple_batched(self):
-        """AC-05 (4): multiple references are batched, none silently dropped."""
-        wf = build_wan22_ti2v_workflow(
+        """AC-05 (4): only the primary reference conditions; extras are reported."""
+        from local_ai_video_studio.workflows.wan22_ti2v import (
+            build_wan22_ti2v_workflow_ext,
+            validate_workflow,
+        )
+
+        wf, summary = build_wan22_ti2v_workflow_ext(
             prompt="test",
             reference_images=["a.png", "b.png", "c.png"],
         )
-        loads = sorted(
-            k for k, v in wf.items() if v.get("class_type") == "LoadImage"
+
+        errs = validate_workflow(wf)
+        assert errs == [], f"Validation errors: {errs}"
+
+        # Wan 2.2 TI2V-5B conditions on ONE image; no batching node is used.
+        assert not any(
+            v.get("class_type") in ("WanImageToVideo", "ImageBatch")
+            for v in wf.values()
         )
-        batches = [k for k, v in wf.items() if v.get("class_type") == "ImageBatch"]
 
-        assert loads == ["50", "51", "52"], f"expected 3 LoadImage nodes, got {loads}"
-        assert len(batches) == 2, "two ImageBatch nodes should chain three references"
+        # Exactly one LoadImage feeds the latent, carrying the primary ref.
+        assert wf["12"]["inputs"]["start_image"] == ["5", 0]
+        assert wf["5"]["inputs"]["image"] == "a.png"
 
-        for node_id in batches:
-            inputs = wf[node_id]["inputs"]
-            assert None not in (inputs.get("image1"), inputs.get("image2")), (
-                f"ImageBatch {node_id} has an unwired input"
-            )
+        # Additional references are reported rather than silently dropped.
+        assert summary["conditioning_image"] == "a.png"
+        assert summary["ignored_reference_images"] == ["b.png", "c.png"]
+        assert summary["total_references"] == 3
 
-        # Final batch feeds identity conditioning.
-        assert wf["11"]["inputs"]["ref_pad_image"] == [batches[-1], 0]
-        assert wf["12"]["inputs"]["start_image"] == ["50", 0]
+        # The extra references still have LoadImage nodes (ComfyUI validates the
+        # filenames) but they are deliberately left unconnected.
+        dangling = [
+            (node_id, ref)
+            for node_id, node in wf.items()
+            if node.get("class_type") == "LoadImage"
+            for ref in [node["inputs"]["image"]]
+            if ref != "a.png"
+        ]
+        assert {ref for _, ref in dangling} == {"b.png", "c.png"}, dangling
 
 
 class TestCharacterReferences:
@@ -507,12 +537,19 @@ class TestGenerationJobWithReferences:
             submit_args = mock_instance.submit_workflow.call_args
             assert submit_args is not None, "workflow was never submitted"
             submitted = submit_args.args[0]
+
+            # The reference is the single image the Wan 2.2 model conditions on,
+            # and it is loaded exactly once.
             load_nodes = [
                 v for v in submitted.values()
                 if v.get("class_type") == "LoadImage"
             ]
-            assert len(load_nodes) == 1
+            assert len(load_nodes) == 1, load_nodes
             assert load_nodes[0]["inputs"]["image"] == input_data["reference_images"][0]
+
+            # It really reaches the latent node, so conditioning cannot be lost.
+            assert submitted["12"]["inputs"]["start_image"] == ["5", 0]
+            assert submitted["5"]["inputs"]["image"] == input_data["reference_images"][0]
 
 
 class TestGenerationWorkerCompletion:

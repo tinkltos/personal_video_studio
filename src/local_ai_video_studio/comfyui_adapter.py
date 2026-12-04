@@ -195,20 +195,51 @@ class ComfyUIAdapter:
         Returns:
             Tuple of (response_data, comfyui_prompt_id)
         """
+        import logging
+        import os
+        
+        logger = logging.getLogger(__name__)
+        
         try:
             payload = {
                 "prompt": workflow,
                 "client_id": str(self.client.headers.get("X-Client-ID", "local-ai-video-studio")),
             }
 
-            # Note: prompt_data is no longer added to payload as ComfyUI /prompt endpoint
-            # expects only "prompt" and "client_id" at the top level.
-            # Workflow parameters should be embedded in the workflow nodes themselves.
+            # --- payload summary (logged at INFO, full JSON on disk) -----------
+            # The full prompt is written to logs/wan22_payload_<prompt_id>.json
+            # *after* the response, because only then is the real ComfyUI
+            # prompt_id known. Naming the file from the workflow itself is not
+            # possible (a node graph carries no prompt_id), which previously
+            # made every submission collide on wan22_payload_unknown.json.
+            model_names = []
+            for node in workflow.values():
+                if not isinstance(node, dict):
+                    continue
+                inputs = node.get("inputs", {})
+                class_type = node.get("class_type")
+                if class_type == "UNETLoader":
+                    model_names.append(f"unet: {inputs.get('unet_name', 'unknown')}")
+                elif class_type == "CLIPLoader":
+                    model_names.append(f"clip: {inputs.get('clip_name', 'unknown')}")
+                elif class_type == "VAELoader":
+                    model_names.append(f"vae: {inputs.get('vae_name', 'unknown')}")
 
-            # Debug logging
-            import logging
-            logger = logging.getLogger(__name__)
-            logger.debug(f"Sending payload to ComfyUI: {json.dumps(payload, indent=2)}")
+            uploaded_images = [
+                str(node.get("inputs", {}).get("image", ""))
+                for node in workflow.values()
+                if isinstance(node, dict)
+                and node.get("class_type") == "LoadImage"
+                and node.get("inputs", {}).get("image")
+            ]
+
+            logger.info(
+                f"Submitting workflow to ComfyUI - models: {', '.join(model_names)}, "
+                f"uploaded images: {uploaded_images}"
+            )
+            logger.debug(
+                f"Sending payload to ComfyUI: {json.dumps(payload, indent=2)[:1000]}..."
+            )
 
             response = await self.client.post("/prompt", json=payload)
 
@@ -219,6 +250,17 @@ class ComfyUIAdapter:
 
                     if not prompt_id:
                         raise ComfyUIError("No prompt_id returned from server")
+
+                    # Persist the exact prompt that was accepted by ComfyUI,
+                    # keyed by the real prompt_id so submissions never collide.
+                    try:
+                        log_dir = Path(__file__).parent.parent.parent.parent / "logs"
+                        log_dir.mkdir(parents=True, exist_ok=True)
+                        log_file_path = log_dir / f"wan22_payload_{prompt_id}.json"
+                        with open(log_file_path, "w") as f:
+                            json.dump(payload, f, indent=2, ensure_ascii=False)
+                    except Exception as log_err:
+                        logger.warning(f"Could not write payload log file: {log_err}")
 
                     return data, prompt_id
                 except Exception as e:

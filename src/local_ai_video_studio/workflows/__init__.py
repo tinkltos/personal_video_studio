@@ -2,6 +2,7 @@
 Workflow registry module
 Manages workflow definitions and templates
 """
+import copy
 import json
 from dataclasses import dataclass
 from pathlib import Path
@@ -14,6 +15,7 @@ from local_ai_video_studio.config import get_settings
 try:
     from local_ai_video_studio.workflows.wan22_ti2v import (
         build_wan22_ti2v_workflow,
+        build_wan22_ti2v_workflow_ext,
         get_wan22_ti2v_template,
         describe_workflow,
         validate_workflow,
@@ -186,9 +188,14 @@ class WorkflowRegistry:
         Returns:
             Mapped workflow with inputs populated
         """
-        workflow_copy = workflow.workflow_json.copy()
+        # Use deepcopy to avoid mutating the original template
+        workflow_copy = copy.deepcopy(workflow.workflow_json)
 
         if not workflow.input_mapping:
+            # Remove top-level keys that match input_data keys (except prompt)
+            for input_key in list(input_data.keys()):
+                if input_key != "prompt" and input_key in workflow_copy:
+                    del workflow_copy[input_key]
             return workflow_copy
 
         # Handle both flat node maps and template format with "prompt" key
@@ -219,10 +226,11 @@ class WorkflowRegistry:
 
         # Remove input_mapping from the copy as it's not needed for ComfyUI
         workflow_copy.pop("input_mapping", None)
+        
         # Remove any top-level keys that were mapped from input_data (except prompt)
         for input_key in list(input_data.keys()):
             if input_key != "prompt" and input_key in workflow_copy:
-                workflow_copy.pop(input_key, None)
+                del workflow_copy[input_key]
 
         return workflow_copy
 
