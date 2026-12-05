@@ -11,7 +11,7 @@ from uuid import uuid4
 
 from local_ai_video_studio.config import get_settings
 
-# Import Wan 2.2 workflow builder
+# Import Wan 2.2 workflow builders
 try:
     from local_ai_video_studio.workflows.wan22_ti2v import (
         build_wan22_ti2v_workflow,
@@ -20,6 +20,12 @@ try:
         describe_workflow,
         validate_workflow,
         workflow_to_json,
+    )
+    from local_ai_video_studio.workflows.wan22_animate import (
+        build_wan22_animate_workflow,
+        build_wan22_animate_workflow_ext,
+        get_wan22_animate_template,
+        validate_workflow as validate_animate_workflow,
     )
     WAN22_AVAILABLE = True
 except ImportError:
@@ -30,6 +36,7 @@ except ImportError:
 # Builder function registry for built-in workflows
 _BUILTIN_BUILDERS = {
     "wan22_ti2v": lambda **params: build_wan22_ti2v_workflow(**params) if WAN22_AVAILABLE else None,
+    "wan22_animate": lambda **params: build_wan22_animate_workflow(**params) if WAN22_AVAILABLE else None,
 }
 
 
@@ -74,6 +81,19 @@ class WorkflowRegistry:
                 print("Registered Wan 2.2 TI2V workflow")
             except Exception as e:
                 print(f"Error registering Wan 2.2 workflow: {e}")
+
+            try:
+                workflow_json = get_wan22_animate_template()
+                template = WorkflowTemplate(
+                    name="wan22_animate",
+                    description="Wan 2.2 Animate - Character Animation and Motion Transfer (14B model)",
+                    workflow_type="video",
+                    workflow_json=workflow_json,
+                )
+                self.workflows["wan22_animate"] = template
+                print("Registered Wan 2.2 Animate workflow")
+            except Exception as e:
+                print(f"Error registering Wan 2.2 Animate workflow: {e}")
 
     def _load_workflows(self) -> None:
         """Load workflow templates from the workflow directory"""

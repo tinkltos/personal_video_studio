@@ -241,6 +241,10 @@ export const api = {
       scheduler: data.scheduler,
       randomize_seed: data.randomizeSeed,
       resolution_preset: data.resolutionPreset,
+      // Motion Transfer fields
+      motion_transfer_mode: data.motionTransferMode,
+      reference_video_id: data.referenceVideoId,
+      reference_image_id: data.referenceImageId,
     };
     const response = await apiClient.post<GenerationJob>(
       `/projects/${data.projectId}/generation-jobs`,
@@ -293,7 +297,7 @@ export const api = {
     formData.append('workflow_id', data.workflowId);
     if (data.sceneId) formData.append('scene_id', data.sceneId.toString());
     if (data.prompt) formData.append('prompt', data.prompt);
-    if (data.negativePrompt !== undefined) formData.append('negative_prompt', data.negativePrompt);
+    if (data.negativePrompt !== undefined && data.negativePrompt !== null) formData.append('negative_prompt', data.negativePrompt);
     if (data.characterId) formData.append('character_id', data.characterId.toString());
     if (data.seed !== undefined) formData.append('seed', data.seed.toString());
     if (data.width) formData.append('width', data.width.toString());
@@ -307,6 +311,10 @@ export const api = {
     if (data.scheduler) formData.append('scheduler', data.scheduler);
     if (data.randomizeSeed !== undefined) formData.append('randomize_seed', data.randomizeSeed.toString());
     if (data.resolutionPreset) formData.append('resolution_preset', data.resolutionPreset);
+    // Motion Transfer fields
+    if (data.motionTransferMode) formData.append('motion_transfer_mode', data.motionTransferMode);
+    if (data.referenceVideoId) formData.append('reference_video_id', data.referenceVideoId.toString());
+    if (data.referenceImageId) formData.append('reference_image_id', data.referenceImageId.toString());
 
     const response = await apiClient.post<GenerationJob>('/comfyui/generate', formData, {
       headers: {

@@ -1,0 +1,417 @@
+[
+  7,
+  "fbc411e1-5518-4f4a-9720-d0e6fcad2570",
+  {
+    "1": {
+      "class_type": "UnetLoaderGGUF",
+      "inputs": {
+        "unet_name": "Wan2.2-Animate-14B-Q4_K_M.gguf",
+        "dequant_dtype": "default",
+        "patch_dtype": "default",
+        "patch_on_device": false,
+        "enable_fp16_accumulation": false,
+        "attention_override": "none"
+      }
+    },
+    "2": {
+      "class_type": "CLIPLoader",
+      "inputs": {
+        "clip_name": "umt5_xxl_fp8_e4m3fn_scaled.safetensors",
+        "type": "wan",
+        "device": "default"
+      }
+    },
+    "3": {
+      "class_type": "VAELoader",
+      "inputs": {
+        "vae_name": "wan_2.1_vae.safetensors"
+      }
+    },
+    "4": {
+      "class_type": "CLIPVisionLoader",
+      "inputs": {
+        "clip_name": "clip_vision_h.safetensors"
+      }
+    },
+    "5": {
+      "class_type": "LoraLoaderModelOnly",
+      "inputs": {
+        "model": [
+          "1",
+          0
+        ],
+        "lora_name": "lightx2v_I2V_14B_480p_cfg_step_distill_rank64_bf16.safetensors",
+        "strength_model": 1.0
+      }
+    },
+    "6": {
+      "class_type": "LoraLoaderModelOnly",
+      "inputs": {
+        "model": [
+          "5",
+          0
+        ],
+        "lora_name": "WanAnimate_relight_lora_fp16.safetensors",
+        "strength_model": 1.0
+      }
+    },
+    "7": {
+      "class_type": "ModelSamplingSD3",
+      "inputs": {
+        "model": [
+          "6",
+          0
+        ],
+        "shift": 8.0
+      }
+    },
+    "8": {
+      "class_type": "CLIPTextEncode",
+      "inputs": {
+        "text": "A woman dancing in a room",
+        "clip": [
+          "2",
+          0
+        ]
+      }
+    },
+    "9": {
+      "class_type": "CLIPTextEncode",
+      "inputs": {
+        "text": "blurry, low quality, distorted",
+        "clip": [
+          "2",
+          0
+        ]
+      }
+    },
+    "10": {
+      "class_type": "LoadImage",
+      "inputs": {
+        "image": "tetst_img.png"
+      }
+    },
+    "11": {
+      "class_type": "CLIPVisionEncode",
+      "inputs": {
+        "clip_vision": [
+          "4",
+          0
+        ],
+        "image": [
+          "10",
+          0
+        ],
+        "crop": "none"
+      }
+    },
+    "12": {
+      "class_type": "LoadVideo",
+      "inputs": {
+        "file": "references.mp4"
+      }
+    },
+    "13": {
+      "class_type": "GetVideoComponents",
+      "inputs": {
+        "video": [
+          "12",
+          0
+        ]
+      }
+    },
+    "14": {
+      "class_type": "ImageScale",
+      "inputs": {
+        "image": [
+          "13",
+          0
+        ],
+        "upscale_method": "lanczos",
+        "width": 512,
+        "height": 512,
+        "crop": "center"
+      }
+    },
+    "15": {
+      "class_type": "PixelPerfectResolution",
+      "inputs": {
+        "original_image": [
+          "13",
+          0
+        ]
+      },
+      "widgets_values": [
+        512,
+        512,
+        "Just Resize"
+      ]
+    },
+    "16": {
+      "class_type": "DWPreprocessor",
+      "inputs": {
+        "image": [
+          "14",
+          0
+        ],
+        "resolution": 512
+      },
+      "widgets_values": [
+        "disable",
+        "enable",
+        "disable",
+        512,
+        "yolox_l.onnx",
+        "dw-ll_ucoco_384_bs5.torchscript.pt",
+        "disable"
+      ]
+    },
+    "17": {
+      "class_type": "DWPreprocessor",
+      "inputs": {
+        "image": [
+          "14",
+          0
+        ],
+        "resolution": 512
+      },
+      "widgets_values": [
+        "enable",
+        "enable",
+        "enable",
+        512,
+        "yolox_l.onnx",
+        "dw-ll_ucoco_384_bs5.torchscript.pt",
+        "disable"
+      ]
+    },
+    "18": {
+      "class_type": "DownloadAndLoadSAM2Model",
+      "inputs": {
+        "model": "sam2_hiera_base_plus.safetensors",
+        "segmentor": "video",
+        "device": "cuda",
+        "precision": "fp16"
+      }
+    },
+    "19": {
+      "class_type": "ImageFromBatch",
+      "inputs": {
+        "image": [
+          "13",
+          0
+        ],
+        "batch_index": 0,
+        "length": 1
+      },
+      "widgets_values": [
+        1
+      ]
+    },
+    "20": {
+      "class_type": "PointsEditor",
+      "inputs": {
+        "bg_image": [
+          "19",
+          0
+        ],
+        "points_store": "{\"positive\":[{\"x\":320,\"y\":240},{\"x\":400,\"y\":200},{\"x\":240,\"y\":300}],\"negative\":[{\"x\":50,\"y\":50},{\"x\":590,\"y\":50},{\"x\":50,\"y\":430},{\"x\":590,\"y\":430}]}",
+        "coordinates": "[{\"x\":320,\"y\":240},{\"x\":400,\"y\":200},{\"x\":240,\"y\":300}]",
+        "neg_coordinates": "[{\"x\":50,\"y\":50},{\"x\":590,\"y\":50},{\"x\":50,\"y\":430},{\"x\":590,\"y\":430}]",
+        "bbox_store": "[{}]",
+        "bboxes": "[{}]",
+        "bbox_format": "xyxy",
+        "width": 512,
+        "height": 512,
+        "normalize": false
+      }
+    },
+    "21": {
+      "class_type": "Sam2Segmentation",
+      "inputs": {
+        "sam2_model": [
+          "18",
+          0
+        ],
+        "image": [
+          "14",
+          0
+        ],
+        "keep_model_loaded": false,
+        "coordinates_positive": [
+          "20",
+          0
+        ]
+      }
+    },
+    "22": {
+      "class_type": "GrowMask",
+      "inputs": {
+        "mask": [
+          "21",
+          0
+        ],
+        "expand": 10,
+        "tapered_corners": true
+      },
+      "widgets_values": [
+        10,
+        true
+      ]
+    },
+    "23": {
+      "class_type": "BlockifyMask",
+      "inputs": {
+        "masks": [
+          "22",
+          0
+        ],
+        "block_size": 32
+      },
+      "widgets_values": [
+        32
+      ]
+    },
+    "24": {
+      "class_type": "DrawMaskOnImage",
+      "inputs": {
+        "image": [
+          "14",
+          0
+        ],
+        "mask": [
+          "23",
+          0
+        ]
+      }
+    },
+    "25": {
+      "class_type": "WanAnimateToVideo",
+      "inputs": {
+        "positive": [
+          "8",
+          0
+        ],
+        "negative": [
+          "9",
+          0
+        ],
+        "vae": [
+          "3",
+          0
+        ],
+        "width": 832,
+        "height": 480,
+        "length": 81,
+        "batch_size": 1,
+        "clip_vision_output": [
+          "11",
+          0
+        ],
+        "reference_image": [
+          "10",
+          0
+        ],
+        "face_video": [
+          "17",
+          0
+        ],
+        "pose_video": [
+          "16",
+          0
+        ],
+        "background_video": [
+          "14",
+          0
+        ],
+        "character_mask": [
+          "23",
+          0
+        ],
+        "continue_motion_max_frames": 5,
+        "video_frame_offset": 0
+      }
+    },
+    "26": {
+      "class_type": "KSamplerAdvanced",
+      "inputs": {
+        "model": [
+          "7",
+          0
+        ],
+        "positive": [
+          "25",
+          0
+        ],
+        "negative": [
+          "25",
+          1
+        ],
+        "latent_image": [
+          "25",
+          2
+        ],
+        "add_noise": "enable",
+        "noise_seed": 42,
+        "steps": 4,
+        "cfg": 1.0,
+        "sampler_name": "uni_pc",
+        "scheduler": "simple",
+        "start_at_step": 0,
+        "end_at_step": 10000,
+        "return_with_leftover_noise": "disable",
+        "control_after_generate": "randomize"
+      }
+    },
+    "27": {
+      "class_type": "VAEDecodeTiled",
+      "inputs": {
+        "samples": [
+          "26",
+          0
+        ],
+        "vae": [
+          "3",
+          0
+        ],
+        "tile_size": 512,
+        "overlap": 64,
+        "temporal_size": 64,
+        "temporal_overlap": 8
+      }
+    },
+    "28": {
+      "class_type": "CreateVideo",
+      "inputs": {
+        "images": [
+          "27",
+          0
+        ],
+        "fps": 16.0,
+        "audio": [
+          "13",
+          1
+        ]
+      }
+    },
+    "29": {
+      "class_type": "SaveVideo",
+      "inputs": {
+        "video": [
+          "28",
+          0
+        ],
+        "filename_prefix": "video/wan22_animate_mix",
+        "format": "auto",
+        "codec": "auto"
+      }
+    }
+  },
+  {
+    "client_id": "test_mix",
+    "create_time": 1796420046779
+  },
+  [
+    "29"
+  ]
+]

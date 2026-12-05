@@ -4,10 +4,11 @@ FastAPI routes for Local AI Video Studio
 import json
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Set
 from uuid import uuid4
+import websockets
 
-from fastapi import APIRouter, File, Form, HTTPException, Query, Request, UploadFile
+from fastapi import APIRouter, File, Form, HTTPException, Query, Request, UploadFile, WebSocket, WebSocketDisconnect
 from fastapi.responses import FileResponse, JSONResponse
 from pydantic import BaseModel, Field, field_validator
 from sqlalchemy import text
@@ -35,6 +36,11 @@ from local_ai_video_studio.workflows.wan22_ti2v import (
     validate_workflow,
     WorkflowBuildError,
 )
+from local_ai_video_studio.workflows.wan22_animate import (
+    build_wan22_animate_workflow,
+    build_wan22_animate_workflow_ext,
+    validate_workflow as validate_animate_workflow,
+)
 from local_ai_video_studio.generation_config import (
     GenerationConfig,
     GenerationConfigBase,
@@ -42,6 +48,7 @@ from local_ai_video_studio.generation_config import (
     ResolutionPreset,
     SamplerName,
     SchedulerType,
+    MotionTransferMode,
 )
 
 
@@ -423,6 +430,10 @@ class GenerationJobCreate(BaseModel):
     scheduler: Optional[str] = None
     randomize_seed: Optional[bool] = None
     resolution_preset: Optional[str] = None
+    # Motion Transfer (Wan 2.2 Animate)
+    motion_transfer_mode: Optional[str] = None
+    reference_video_id: Optional[int] = None
+    reference_image_id: Optional[int] = None
 
 
 class GenerationJobResponse(BaseModel):
@@ -1304,6 +1315,10 @@ async def _build_generation_workflow(
         scheduler=job.scheduler,
         randomize_seed=job.randomize_seed,
         resolution_preset=job.resolution_preset,
+        # Motion Transfer fields
+        motion_transfer_mode=job.motion_transfer_mode,
+        reference_video_id=job.reference_video_id,
+        reference_image_id=job.reference_image_id,
     )
     config = GenerationConfig.from_base(config_base)
     
@@ -1334,6 +1349,13 @@ async def _build_generation_workflow(
             {"character_id": character_id},
         )
         reference_rows = result.all()
+
+        if not reference_rows:
+            raise HTTPException(
+                status_code=400,
+                detail=f"Character ID {character_id} has no reference images. "
+                       "Select a character with reference images or generate text-to-video."
+            )
 
         if reference_rows:
             # Get temp directory for prepared images
@@ -1433,6 +1455,71 @@ async def _build_generation_workflow(
             raise HTTPException(status_code=400, detail=f"Invalid workflow: {errors}")
         
         prompt = workflow_nodes
+    elif job.workflow_id == "wan22_animate":
+        # Motion Transfer (Wan 2.2 Animate) - Move mode (pose transfer)
+        # Requires: reference_video_id (motion source), reference_image_id (character identity)
+        reference_video_id = config.reference_video_id
+        reference_image_id = config.reference_image_id
+        motion_transfer_mode = config.motion_transfer_mode
+        
+        if not reference_video_id:
+            raise HTTPException(
+                status_code=400,
+                detail="Motion transfer requires a reference_video_id (source video for motion)"
+            )
+        if not reference_image_id:
+            raise HTTPException(
+                status_code=400,
+                detail="Motion transfer requires a reference_image_id (character reference image)"
+            )
+        
+        # The reference video must already exist in ComfyUI's input directory
+        # The LoadVideo node expects a file parameter that matches a file in ComfyUI's input directory
+        video_name = "references.mp4"
+        
+        # Get reference image path
+        result = await db.execute(
+            text("SELECT file_path FROM character_references WHERE id = :ref_id"),
+            {"ref_id": reference_image_id}
+        )
+        img_row = result.fetchone()
+        if not img_row:
+            raise HTTPException(status_code=404, detail="Reference image not found")
+        img_path = Path(img_row.file_path)
+        
+        # Upload reference image to ComfyUI (character identity)
+        async with ComfyUIAdapter() as adapter:
+            with open(img_path, "rb") as f:
+                files = {"image": (img_path.name, f, "image/jpeg")}
+                r = await adapter.client.post("/upload/image", files=files)
+                if r.status_code != 200:
+                    raise HTTPException(status_code=502, detail="Failed to upload reference image to ComfyUI")
+                img_result = r.json()
+                img_name = img_result.get("name")
+                if not img_name:
+                    raise HTTPException(status_code=502, detail="ComfyUI image upload returned invalid response")
+        
+        # Build motion transfer workflow (mode is already in builder params from motion_transfer_mode)
+        workflow_nodes, summary = build_wan22_animate_workflow_ext(
+            **config.to_builder_params(),
+            reference_image=img_name,
+            reference_video=video_name,
+            filename_prefix=f"video/lavs_project_{job.project_id}",
+        )
+        
+        # Merge summary into input_data for persistence
+        mode = config.motion_transfer_mode.value if hasattr(config.motion_transfer_mode, 'value') else str(config.motion_transfer_mode)
+        input_data["builder_summary"] = summary
+        input_data["reference_video_id"] = reference_video_id
+        input_data["reference_image_id"] = reference_image_id
+        input_data["motion_transfer_mode"] = mode
+        
+        # Validate the workflow
+        errors = validate_animate_workflow(workflow_nodes)
+        if errors:
+            raise HTTPException(status_code=400, detail=f"Invalid workflow: {errors}")
+        
+        prompt = workflow_nodes
     else:
         # Legacy template workflows: apply input mapping.
         prompt = workflow_registry.map_inputs(workflow, input_data)
@@ -1469,6 +1556,50 @@ async def create_generation_job(job: GenerationJobCreate):
 
         job_id = result.lastrowid
 
+        # Create GenerationSnapshot for reproducibility
+        reference_image_path = None
+        reference_video_path = None
+        
+        if job.workflow_id == "wan22_animate":
+            # Get paths for snapshot assets
+            if input_data.get("reference_image_id"):
+                result = await db.execute(
+                    text("SELECT file_path FROM character_references WHERE id = :ref_id"),
+                    {"ref_id": input_data["reference_image_id"]}
+                )
+                row = result.fetchone()
+                if row:
+                    reference_image_path = row.file_path
+            
+            if input_data.get("reference_video_id"):
+                result = await db.execute(
+                    text("SELECT file_path FROM reference_videos WHERE id = :video_id"),
+                    {"video_id": input_data["reference_video_id"]}
+                )
+                row = result.fetchone()
+                if row:
+                    reference_video_path = row.file_path
+
+        # Create snapshot
+        from local_ai_video_studio.database import create_generation_snapshot
+        builder_summary = input_data.get("builder_summary", {})
+        snapshot_id = await create_generation_snapshot(
+            db,
+            job_id=job_id,
+            workflow_json=prompt,
+            actual_input_values=input_data.get("actual_input_values", {}),
+            builder_summary=builder_summary,
+            reference_image_path=reference_image_path,
+            reference_video_path=reference_video_path,
+        )
+
+        # Link snapshot to job
+        await db.execute(
+            text("UPDATE generation_jobs SET snapshot_id = :snapshot_id WHERE id = :id"),
+            {"snapshot_id": snapshot_id, "id": job_id},
+        )
+        await db.commit()
+
         # Submit to ComfyUI so the worker picks it up.
         try:
             async with ComfyUIAdapter() as adapter:
@@ -1489,6 +1620,11 @@ async def create_generation_job(job: GenerationJobCreate):
                 {"error": str(e), "id": job_id},
             )
             await db.commit()
+            
+            # Update snapshot with failure
+            from local_ai_video_studio.database import update_generation_snapshot_failure
+            await update_generation_snapshot_failure(db, snapshot_id, str(e))
+            
             raise HTTPException(status_code=502, detail=f"ComfyUI submission failed: {e}")
 
         result = await db.execute(text("SELECT * FROM generation_jobs WHERE id = :job_id"), {"job_id": job_id})
@@ -1544,6 +1680,181 @@ async def cancel_generation_job(job_id: int):
         await db.commit()
 
         return {"success": True, "job_id": job_id}
+
+
+# Motion Transfer routes
+class MotionTransferCreate(BaseModel):
+    """Create a motion transfer generation job (Wan 2.2 Animate Move mode)"""
+    project_id: int
+    prompt: str = Field(..., min_length=1, max_length=8192)
+    negative_prompt: Optional[str] = None
+    reference_video_id: int = Field(..., ge=1, description="Reference video ID for motion source")
+    reference_image_id: int = Field(..., ge=1, description="Reference image ID for character identity")
+    # Optional overrides (defaults are validated Move mode settings)
+    width: Optional[int] = Field(default=None, ge=64, le=2048)
+    height: Optional[int] = Field(default=None, ge=64, le=2048)
+    length: Optional[int] = Field(default=None, ge=1, le=16384)
+    fps: Optional[float] = Field(default=None, ge=0.1)
+    steps: Optional[int] = Field(default=None, ge=1)
+    cfg: Optional[float] = Field(default=None, ge=0.0)
+    seed: Optional[int] = Field(default=None, ge=-1)
+    randomize_seed: Optional[bool] = None
+    shift: Optional[float] = Field(default=None, ge=0.0)
+    sampler_name: Optional[str] = None
+    scheduler: Optional[str] = None
+    resolution_preset: Optional[str] = None
+
+
+@router.post("/projects/{project_id}/motion-transfer-generations", response_model=GenerationJobResponse)
+async def create_motion_transfer_generation(job: MotionTransferCreate):
+    """Create a Motion Transfer generation job using Wan 2.2 Animate Move mode.
+    
+    This endpoint creates a generation job that transfers motion from a reference video
+    onto a character reference image using Wan 2.2 Animate in Move mode.
+    
+    Required:
+    - reference_video_id: Source video providing motion/pose
+    - reference_image_id: Character reference image for identity
+    
+    Optional overrides (defaults are validated Move mode settings):
+    - resolution_preset: "832x480" (default), "960x544", "1280x704"
+    - steps: 4 (default with LightX2V LoRA)
+    - cfg: 1.0 (default with LightX2V LoRA)
+    - sampler: uni_pc, scheduler: simple, shift: 8.0
+    """
+    async with get_db() as db:
+        # Verify project exists
+        result = await db.execute(text("SELECT * FROM projects WHERE id = :project_id"), {"project_id": job.project_id})
+        if not result.fetchone():
+            raise HTTPException(status_code=404, detail="Project not found")
+        
+        # Verify reference video exists
+        result = await db.execute(text("SELECT * FROM reference_videos WHERE id = :video_id"), {"video_id": job.reference_video_id})
+        if not result.fetchone():
+            raise HTTPException(status_code=404, detail="Reference video not found")
+        
+        # Verify reference image exists
+        result = await db.execute(text("SELECT * FROM character_references WHERE id = :ref_id"), {"ref_id": job.reference_image_id})
+        if not result.fetchone():
+            raise HTTPException(status_code=404, detail="Reference image not found")
+        
+        # Build GenerationJobCreate with motion transfer defaults
+        motion_job = GenerationJobCreate(
+            project_id=job.project_id,
+            workflow_id="wan22_animate",
+            prompt=job.prompt,
+            negative_prompt=job.negative_prompt,
+            motion_transfer_mode="move",
+            reference_video_id=job.reference_video_id,
+            reference_image_id=job.reference_image_id,
+            width=job.width,
+            height=job.height,
+            length=job.length,
+            fps=job.fps,
+            steps=job.steps,
+            cfg=job.cfg,
+            seed=job.seed,
+            randomize_seed=job.randomize_seed,
+            shift=job.shift,
+            sampler_name=job.sampler_name,
+            scheduler=job.scheduler,
+            resolution_preset=job.resolution_preset,
+        )
+        
+        # Use the standard generation job creation flow
+        from local_ai_video_studio.api.routes import _build_generation_workflow
+        prompt, input_data = await _build_generation_workflow(motion_job, db)
+        
+        # Insert job
+        now = datetime.now(timezone.utc)
+        result = await db.execute(
+            text("""INSERT INTO generation_jobs
+               (project_id, scene_id, workflow_id, prompt, status, progress,
+                input_data, created_at)
+               VALUES (:project_id, :scene_id, :workflow_id, :prompt, :status, :progress,
+                       :input_data, :created_at)"""),
+            {
+                "project_id": motion_job.project_id,
+                "scene_id": motion_job.scene_id,
+                "workflow_id": motion_job.workflow_id,
+                "prompt": motion_job.prompt,
+                "status": "queued",
+                "progress": 0,
+                "input_data": json.dumps(input_data),
+                "created_at": now,
+            },
+        )
+        await db.commit()
+        
+        job_id = result.lastrowid
+        
+        # Create snapshot for motion transfer
+        from local_ai_video_studio.database import create_generation_snapshot
+        builder_summary = input_data.get("builder_summary", {})
+        reference_image_path = None
+        reference_video_path = None
+        
+        # Get reference image path
+        result = await db.execute(
+            text("SELECT file_path FROM character_references WHERE id = :ref_id"),
+            {"ref_id": motion_job.reference_image_id}
+        )
+        row = result.fetchone()
+        if row:
+            reference_image_path = row.file_path
+        
+        # Get reference video path
+        result = await db.execute(
+            text("SELECT file_path FROM reference_videos WHERE id = :video_id"),
+            {"video_id": motion_job.reference_video_id}
+        )
+        row = result.fetchone()
+        if row:
+            reference_video_path = row.file_path
+        
+        snapshot_id = await create_generation_snapshot(
+            db,
+            job_id=job_id,
+            workflow_json=prompt,
+            actual_input_values=input_data.get("actual_input_values", {}),
+            builder_summary=builder_summary,
+            reference_image_path=reference_image_path,
+            reference_video_path=reference_video_path,
+        )
+        
+        # Link snapshot to job
+        await db.execute(
+            text("UPDATE generation_jobs SET snapshot_id = :snapshot_id WHERE id = :id"),
+            {"snapshot_id": snapshot_id, "id": job_id},
+        )
+        await db.commit()
+        
+        # Submit to ComfyUI
+        try:
+            async with ComfyUIAdapter() as adapter:
+                comfyui_result, comfyui_prompt_id = await adapter.submit_workflow(prompt)
+            
+            await db.execute(
+                text("""UPDATE generation_jobs
+                        SET comfyui_prompt_id = :prompt_id, status = 'running',
+                            started_at = :started_at
+                        WHERE id = :id"""),
+                {"prompt_id": comfyui_prompt_id, "started_at": now, "id": job_id},
+            )
+            await db.commit()
+        except ComfyUIError as e:
+            await db.execute(
+                text("""UPDATE generation_jobs SET status = 'failed', error_message = :error
+                        WHERE id = :id"""),
+                {"error": str(e), "id": job_id},
+            )
+            await db.commit()
+            raise HTTPException(status_code=502, detail=f"ComfyUI submission failed: {e}")
+        
+        result = await db.execute(text("SELECT * FROM generation_jobs WHERE id = :job_id"), {"job_id": job_id})
+        row = result.fetchone()
+        
+        return GenerationJobResponse(**row._asdict())
 
 
 # Workflow routes
@@ -1721,6 +2032,13 @@ async def trigger_comfyui_generation(
                 )
                 reference_rows = result.all()
                 
+                if not reference_rows:
+                    raise HTTPException(
+                        status_code=400,
+                        detail=f"Character ID {character_id} has no reference images. "
+                               "Select a character with reference images or generate text-to-video."
+                    )
+                
                 if reference_rows:
                     settings = get_settings()
                     temp_dir = settings.temp_dir
@@ -1803,6 +2121,9 @@ async def trigger_comfyui_generation(
                 )
                 await db.commit()
 
+                # Register prompt_id for WebSocket progress tracking
+                manager.register_prompt(comfyui_prompt_id, job_id)
+
                 # Return job info
                 result = await db.execute(text("SELECT * FROM generation_jobs WHERE id = :job_id"), {"job_id": job_id})
                 row = result.fetchone()
@@ -1841,3 +2162,170 @@ async def get_comfyui_result(job_id: int):
 
         except ComfyUIError as e:
             raise HTTPException(status_code=500, detail=str(e))
+
+
+# =============================================================================
+# WebSocket Progress Tracking
+# =============================================================================
+
+from fastapi import WebSocket, WebSocketDisconnect
+from typing import Set
+import asyncio
+
+class ConnectionManager:
+    """Manages WebSocket connections for real-time progress updates"""
+    
+    def __init__(self):
+        # Map of job_id -> set of WebSocket connections
+        self.active_connections: Dict[int, Set[WebSocket]] = {}
+        # Map of prompt_id -> job_id for ComfyUI event routing
+        self.prompt_to_job: Dict[str, int] = {}
+    
+    async def connect(self, websocket: WebSocket, job_id: int):
+        await websocket.accept()
+        if job_id not in self.active_connections:
+            self.active_connections[job_id] = set()
+        self.active_connections[job_id].add(websocket)
+    
+    def disconnect(self, websocket: WebSocket, job_id: int):
+        if job_id in self.active_connections:
+            self.active_connections[job_id].discard(websocket)
+            if not self.active_connections[job_id]:
+                del self.active_connections[job_id]
+    
+    async def send_progress(self, job_id: int, progress: int, message: str = "", status: str = "running"):
+        if job_id in self.active_connections:
+            message_data = {
+                "job_id": job_id,
+                "progress": progress,
+                "message": message,
+                "status": status,
+                "timestamp": datetime.now(timezone.utc).isoformat()
+            }
+            disconnected = set()
+            for connection in self.active_connections[job_id]:
+                try:
+                    await connection.send_json(message_data)
+                except Exception:
+                    disconnected.add(connection)
+            
+            # Clean up disconnected connections
+            for conn in disconnected:
+                self.active_connections[job_id].discard(conn)
+    
+    async def send_comfyui_event(self, prompt_id: str, event_type: str, data: dict):
+        """Route ComfyUI WebSocket events to the appropriate job connections"""
+        job_id = self.prompt_to_job.get(prompt_id)
+        if job_id:
+            progress = data.get("progress", 0)
+            message = data.get("message", "")
+            await self.send_progress(job_id, progress, message, event_type)
+    
+    def register_prompt(self, prompt_id: str, job_id: int):
+        self.prompt_to_job[prompt_id] = job_id
+    
+    def unregister_prompt(self, prompt_id: str):
+        self.prompt_to_job.pop(prompt_id, None)
+
+manager = ConnectionManager()
+
+
+@router.websocket("/ws/progress/{job_id}")
+async def websocket_progress(websocket: WebSocket, job_id: int):
+    """WebSocket endpoint for real-time generation progress updates"""
+    await manager.connect(websocket, job_id)
+    try:
+        # Send initial status
+        async with get_db() as db:
+            result = await db.execute(text("SELECT * FROM generation_jobs WHERE id = :job_id"), {"job_id": job_id})
+            row = result.fetchone()
+            if row:
+                await websocket.send_json({
+                    "job_id": job_id,
+                    "progress": row.progress or 0,
+                    "message": "Connected to progress stream",
+                    "status": row.status,
+                    "timestamp": datetime.now(timezone.utc).isoformat()
+                })
+        
+        # Keep connection alive
+        while True:
+            # Wait for client messages (ping/pong) or timeout
+            try:
+                await asyncio.wait_for(websocket.receive_text(), timeout=30.0)
+            except asyncio.TimeoutError:
+                # Send heartbeat
+                await websocket.send_json({"type": "heartbeat"})
+    except WebSocketDisconnect:
+        manager.disconnect(websocket, job_id)
+    except Exception as e:
+        manager.disconnect(websocket, job_id)
+        print(f"WebSocket error for job {job_id}: {e}")
+
+
+@router.websocket("/ws/comfyui")
+async def websocket_comfyui(websocket: WebSocket):
+    """WebSocket endpoint that proxies ComfyUI events to job-specific connections"""
+    await websocket.accept()
+    try:
+        async with ComfyUIAdapter() as adapter:
+            # Connect to ComfyUI WebSocket
+            comfyui_ws_url = adapter.settings.COMFYUI_BASE_URL.replace("http://", "ws://") + "/ws"
+            
+            async with websockets.connect(comfyui_ws_url) as comfyui_ws:
+                # Subscribe to ComfyUI events
+                await comfyui_ws.send(json.dumps({
+                    "type": "subscribe",
+                    "data": {"events": ["execution_start", "execution_success", "execution_cached", "progress"]}
+                }))
+                
+                # Forward ComfyUI events to our clients
+                while True:
+                    try:
+                        msg = await asyncio.wait_for(comfyui_ws.recv(), timeout=1.0)
+                        event = json.loads(msg)
+                        
+                        # Handle different ComfyUI event types
+                        if event.get("type") == "status":
+                            # Queue status update
+                            pass
+                        elif event.get("type") == "progress":
+                            # Node execution progress
+                            prompt_id = event.get("data", {}).get("prompt_id")
+                            if prompt_id:
+                                progress = event.get("data", {}).get("progress", 0)
+                                max_progress = event.get("data", {}).get("max_progress", 100)
+                                if max_progress > 0:
+                                    progress_pct = int((progress / max_progress) * 100)
+                                    await manager.send_comfyui_event(prompt_id, "progress", {
+                                        "progress": progress_pct,
+                                        "message": f"Executing node {event.get('data', {}).get('node', '')}"
+                                    })
+                        elif event.get("type") in ["execution_start", "execution_success", "execution_cached"]:
+                            prompt_id = event.get("data", {}).get("prompt_id")
+                            if prompt_id:
+                                if event.get("type") == "execution_start":
+                                    await manager.send_comfyui_event(prompt_id, "running", {
+                                        "progress": 0,
+                                        "message": "Generation started"
+                                    })
+                                else:
+                                    await manager.send_comfyui_event(prompt_id, "completed", {
+                                        "progress": 100,
+                                        "message": "Generation completed"
+                                    })
+                        
+                    except asyncio.TimeoutError:
+                        # Check if client is still connected
+                        try:
+                            await websocket.send_json({"type": "heartbeat"})
+                        except Exception:
+                            break
+                    except Exception as e:
+                        print(f"ComfyUI WebSocket error: {e}")
+                        break
+                        
+    except WebSocketDisconnect:
+        pass
+    except Exception as e:
+        print(f"ComfyUI WebSocket connection error: {e}")

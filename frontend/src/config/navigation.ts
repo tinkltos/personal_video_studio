@@ -15,6 +15,7 @@ import {
   Settings as SettingsIcon,
   Image as ImageIcon,
   WbSunny as WbSunnyIcon,
+  SmartToy as SmartToyIcon,
 } from '@mui/icons-material';
 
 export type NavItem = {
@@ -54,6 +55,7 @@ export const NAV_GROUPS: NavGroup[] = [
     id: 'generation',
     label: 'Generation',
     items: [
+      { key: 'motion-transfer', label: 'Motion Transfer', icon: SmartToyIcon, path: '/motion-transfer', groupId: 'generation' },
       { key: 'generation-queue', label: 'Queue', icon: QueueIcon, path: '/generation-queue', groupId: 'generation' },
       { key: 'generation-configuration', label: 'Configuration', icon: SettingsIcon, path: '/generation-configuration', groupId: 'generation' },
       { key: 'media-gallery', label: 'Media Gallery', icon: ImageIcon, path: '/media-gallery', groupId: 'generation' },

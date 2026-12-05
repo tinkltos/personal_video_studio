@@ -449,16 +449,26 @@ def describe_workflow(workflow: Dict[str, Any]) -> Dict[str, Any]:
     positive = workflow.get("6", {}).get("inputs", {}).get("text", "")
     has_image = "5" in workflow
 
-    # Check for reference images
+    # Separate primary conditioning image from additional references
+    primary_image = None
     reference_images = []
     for node_id, node in workflow.items():
-        if node.get("class_type") == "LoadImage" and node_id != "5":
+        if node.get("class_type") == "LoadImage":
             img = node.get("inputs", {}).get("image", "")
-            if img and img != "placeholder":
+            if not img or img == "placeholder":
+                continue
+            if node_id == "5":
+                # This is the primary conditioning image (start_image)
+                primary_image = img
+            else:
+                # Additional references (nodes 50, 51, ...)
                 reference_images.append(img)
 
+    # Mode: I2V if primary conditioning image exists, T2V otherwise
+    mode = "image-to-video" if primary_image is not None else "text-to-video"
+
     return {
-        "mode": "image-to-video" if has_image else "text-to-video",
+        "mode": mode,
         "width": latent.get("width"),
         "height": latent.get("height"),
         "length": latent.get("length"),
@@ -471,8 +481,10 @@ def describe_workflow(workflow: Dict[str, Any]) -> Dict[str, Any]:
         "filename_prefix": save.get("filename_prefix"),
         "prompt": positive,
         "node_count": len(workflow),
+        "primary_image": primary_image,
         "reference_images": reference_images,
-        "has_references": len(reference_images) > 0,
+        "has_primary_image": primary_image is not None,
+        "has_references": len(reference_images) > 0 or primary_image is not None,
     }
 
 
@@ -523,9 +535,10 @@ def validate_workflow(workflow: Dict[str, Any]) -> List[str]:
             )
 
         # Check for required inputs in key nodes
+        # ComfyUI links can be [node_id, output_index] where output_index can be str or int
         for key, value in inputs.items():
             if isinstance(value, list) and len(value) == 2 and all(
-                isinstance(part, str) for part in value
+                isinstance(part, (str, int)) for part in value
             ):
                 referenced.add(value[0])
 

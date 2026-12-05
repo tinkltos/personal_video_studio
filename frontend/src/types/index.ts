@@ -151,6 +151,10 @@ export interface GenerationParams {
   scheduler?: string;
   randomizeSeed?: boolean;
   resolutionPreset?: string;
+  // Motion Transfer (Wan 2.2 Animate)
+  motionTransferMode?: 'move' | 'mix';
+  referenceVideoId?: number;
+  referenceImageId?: number;
 }
 
 export interface ApiResponse<T> {

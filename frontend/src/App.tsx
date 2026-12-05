@@ -14,6 +14,7 @@ import MediaGallery from './pages/MediaGallery';
 import GenerationConfiguration from './pages/GenerationConfiguration';
 import ProjectDetail from './pages/ProjectDetail';
 import ComfyUIStatus from './pages/ComfyUIStatus';
+import MotionTransfer from './pages/MotionTransfer';
 import { ErrorBoundary } from './ErrorBoundary';
 import { getThemeOptions } from './theme';
 
@@ -38,6 +39,7 @@ function App() {
                 <Route path="/storyboard" element={<Storyboard />} />
                 <Route path="/generation-queue" element={<GenerationQueue />} />
                 <Route path="/generation-configuration" element={<GenerationConfiguration />} />
+                <Route path="/motion-transfer" element={<MotionTransfer />} />
                 <Route path="/media-gallery" element={<MediaGallery />} />
                 <Route path="/comfyui-status" element={<ComfyUIStatus />} />
               </Routes>

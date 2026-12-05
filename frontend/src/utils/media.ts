@@ -37,6 +37,11 @@ export function imageUrl(path: string | null | undefined): string {
   return mediaUrl(path);
 }
 
+/** URL for a video file. */
+export function videoUrl(path: string | null | undefined): string {
+  return mediaUrl(path);
+}
+
 export const PLACEHOLDER_IMAGE =
   'data:image/svg+xml;utf8,' +
   encodeURIComponent(
